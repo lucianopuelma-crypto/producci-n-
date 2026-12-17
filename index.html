@@ -13,12 +13,12 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=5">
+<link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body class="out">
 
 <header><div class="hw">
- <h1>Control de <span>producción</span></h1>
+ <div class="logo"><svg viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="11" cy="24" rx="6" ry="11"/><ellipse cx="11" cy="24" rx="2" ry="4"/><path d="M11 13h26c3.3 0 6 4.9 6 11s-2.7 11-6 11H11"/><path d="M37 13c-3.3 0-6 4.9-6 11s2.7 11 6 11"/><path d="M5 35l-2 8h22"/></svg><h1>Control de producción<small>Planta de papel mural</small></h1></div>
  <nav id="nav">
   <a href="#inicio" data-v="inicio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</a>
   <a href="#registrar" data-v="registrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Registrar</a>
@@ -61,12 +61,12 @@
 <!-- Inicio -->
 <section class="v" id="v-inicio">
  <div id="mi-asig"></div>
- <h2 id="hoy-t">Hoy</h2>
+ <h3 id="hoy-t">Producción de hoy</h3>
  <div class="kp" id="hoy-kp"></div>
  <a class="btn big" href="#registrar">Registrar producción</a>
  <div id="prox"></div>
  <h3>Última actividad</h3>
- <div id="ult"></div>
+ <div class="listc" id="ult"></div>
 </section>
 
 <!-- Registrar -->
@@ -74,9 +74,9 @@
  <h2>Registrar</h2>
  <div class="maqs" id="maqs"></div>
  <h3>Papel recuperado</h3>
- <a class="tile g" href="#papel"><b>Papel recuperado</b><span>Cajas B, C y D del día (los m² se calculan solos)</span></a>
+ <a class="tile" href="#papel"><svg class="ico" viewBox="0 0 24 24"><path d="M7 19H4.8a1.8 1.8 0 0 1-1.6-2.7l1.9-3.3"/><path d="M11 19h8.2a1.8 1.8 0 0 0 1.6-2.7l-1.2-2"/><path d="M14 16l-3 3 3 3"/><path d="M8.3 5.7l1.1-1.9a1.8 1.8 0 0 1 3.1 0l1.2 2.1"/><path d="M5.5 12.8L4.4 8.7 8.5 9.8"/><path d="M18.6 9.9l1.1 4.1-4.1-1.1"/></svg><span style="flex:1"><b>Papel recuperado</b><br><span>Cajas B, C y D del día</span></span><svg class="ico chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></a>
  <h3 id="hoy-lista-t">Pallets anotados hoy</h3>
- <div id="hoy-lista"></div>
+ <div class="listc" id="hoy-lista"></div>
 </section>
 
 <section class="v" id="v-papel">
@@ -129,10 +129,10 @@
    <b id="cal-mes" class="calmes"></b>
    <button class="btn s" type="button" id="cal-next" aria-label="Mes siguiente">›</button>
   </div>
-  <div class="cal" id="cal-grid"></div>
+  <div class="cal-w"><div class="cal" id="cal-grid"></div></div>
   <p class="mut" id="cal-ayuda"></p>
   <h3>Fechas del mes</h3>
-  <div id="cal-lista"></div>
+  <div class="listc" id="cal-lista"></div>
  </div>
 </section>
 
@@ -196,15 +196,15 @@
  <p class="mut">Crea cuentas, cambia roles, desactiva accesos y edita la ficha de cada persona.</p>
  <div class="acc"><button class="btn" type="button" id="e-nuevo">+ Agregar persona</button></div>
  <div class="flt"><input type="search" id="e-buscar" placeholder="Buscar por nombre o correo" aria-label="Buscar"></div>
- <div id="e-lista"></div>
+ <div class="listc" id="e-lista"></div>
 </section>
 </main>
 
 <div id="modal" role="dialog" aria-modal="true"><div id="m-box"></div></div>
 <div id="toast" role="status"></div>
 
-<script src="config.js?v=5"></script>
+<script src="config.js?v=6"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="app.js?v=5"></script>
+<script src="app.js?v=6"></script>
 </body>
 </html>

@@ -51,7 +51,31 @@ const normTxt = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g
 const limpio = s => String(s || '').trim().replace(/\s+/g, ' ');
 const colorOk = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#e3e3e3';
 function txtColor(hex) { const n = parseInt(colorOk(hex).slice(1), 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#111' : '#fff'; }
-const estiloC = c => 'background:' + colorOk(c) + ';color:' + txtColor(c);
+const estiloC = c => 'background:color-mix(in srgb,' + colorOk(c) + ' 45%,#fff);color:#1f2b2a';
+const IC = {
+  maqC: '<path d="M3 15h14v4H3z"/><circle cx="7" cy="11" r="3"/><circle cx="14" cy="11" r="3"/><path d="M17 15l4-3v7h-4"/><path d="M5 19v2M15 19v2"/>',
+  maqM: '<rect x="3" y="7" width="12" height="9" rx="2"/><circle cx="18.5" cy="11.5" r="2.5"/><path d="M15 11.5h1M6 16v3M12 16v3M3 19h16"/><path d="M6 10h6"/>',
+  rec: '<path d="M7 19H4.8a1.8 1.8 0 0 1-1.6-2.7l1.9-3.3"/><path d="M11 19h8.2a1.8 1.8 0 0 0 1.6-2.7l-1.2-2"/><path d="M14 16l-3 3 3 3"/><path d="M8.3 5.7l1.1-1.9a1.8 1.8 0 0 1 3.1 0l1.2 2.1"/><path d="M5.5 12.8L4.4 8.7 8.5 9.8"/><path d="M18.6 9.9l1.1 4.1-4.1-1.1"/>',
+  box: '<path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/>',
+  swap: '<path d="M4 8h14l-3-3M20 16H6l3 3"/>',
+  check: '<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  cal: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/>',
+  chev: '<path d="M9 6l6 6-6 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  play: '<path d="M7 4l13 8-13 8z"/>',
+  clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/>',
+  alerta: '<path d="M12 3l10 18H2z"/><path d="M12 10v4M12 18h.01"/>'
+};
+const ico = (k, cls) => '<svg class="ico' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" aria-hidden="true">' + IC[k] + '</svg>';
+const icoMaq = m => ico(m.id === 'M' ? 'maqM' : 'maqC');
+const animar = (id, ms) => { const e = $(id); if (!e) return; e.classList.remove('anim'); void e.offsetWidth; e.classList.add('anim'); clearTimeout(e._an); e._an = setTimeout(() => e.classList.remove('anim'), ms || 1400); };
+const iniciales = n => String(n || '?').trim().split(/\s+/).slice(0, 2).map(x => x[0]).join('').toUpperCase();
+function kCard(cls, icon, titulo, grande, sub, href) {
+  return '<' + (href ? 'a href="' + href + '"' : 'div') + ' class="k ' + cls + '"><span class="ic">' + icon + '</span><span class="kt"><small>' + titulo + '</small><b class="num">' + grande + '</b>' + (sub ? '<i>' + sub + '</i>' : '') + '</span>' + (href ? ico('chev', 'chev') : '') + '</' + (href ? 'a' : 'div') + '>';
+}
 
 /* ---------- Feriados nacionales de Chile (cálculo automático, validado con 2026 y 2027) ---------- */
 function solsticioJunio(y) {
@@ -207,6 +231,8 @@ function route() {
   if (v === 'equipo') renderEquipo();
   if (v === 'cuenta') renderCuenta();
   show(v); scrollTo(0, 0);
+  if (v === 'historial') animar('graf', 1600);
+  if (v === 'inicio') animar('mi-asig', 900);
 }
 addEventListener('hashchange', route);
 
@@ -226,24 +252,22 @@ function renderMaquinas() {
   const hoy = hoyStr();
   $('maqs').innerHTML = MAQUINAS.map(m => {
     const o = ordenActiva(m.id);
-    const deOrden = o ? pallets.filter(p => p.orden_id === o.id) : [];
-    const rO = resumenP(deOrden)[m.id], rH = resumenP(pallets.filter(p => p.user_id === me.id && p.fecha === hoy))[m.id];
-    const cab = '<h4>' + esc(m.nombre) + '</h4><p class="sub">Pallet completo = ' + m.capacidad + ' ' + m.unidad + '</p>';
-    if (!o) return '<div class="maq ' + m.cls + '">' + cab + '<p class="cnt">Sin pedido en curso.<br><span class="mut">Antes de producir, indica el pedido y el papel.</span></p>' +
-      '<button class="btn plus" type="button" data-ini="' + m.id + '">Iniciar producción</button></div>';
-    return '<div class="maq ' + m.cls + '">' + cab +
-      '<div class="ord"><b>' + esc(txtOrden(o)) + '</b><small>Iniciado ' + esc(fecha(dstr(new Date(o.iniciado)))) + ' ' + esc(hora(o.iniciado)) + (o.iniciado_por ? ' · ' + esc(quien(o.iniciado_por)) : '') + '</small><small>' + (isDir ? 'Total del pedido: ' : 'Tus pallets en este pedido: ') + '<b class="num">' + f(rO.uni) + ' ' + m.unidad + '</b> (' + esc(txtRes(m, rO)) + ')</small></div>' +
-      '<p class="cnt">Tus registros de hoy<b class="num">' + f(rH.uni) + ' ' + m.unidad + '</b>' + esc(txtRes(m, rH)) + '</p>' +
-      '<button class="btn plus" type="button" data-plus="' + m.id + '">+1 pallet completo</button>' +
-      '<button class="btn s" type="button" data-inc="' + m.id + '">Pallet incompleto u otra fecha…</button>' +
-      '<div class="acc tight"><button class="btn s" type="button" data-ini="' + m.id + '">Cambiar pedido</button><button class="btn s" type="button" data-fin="' + m.id + '">Terminar pedido</button></div></div>';
+    const rO = resumenP(o ? pallets.filter(p => p.orden_id === o.id) : [])[m.id], rH = resumenP(pallets.filter(p => p.user_id === me.id && p.fecha === hoy))[m.id];
+    const cab = '<div class="mh"><span class="ic">' + icoMaq(m) + '</span><span><h4>' + esc(m.nombre) + '</h4><p class="sub">pallet = ' + m.capacidad + ' ' + m.unidad + '</p></span></div>';
+    if (!o) return '<div class="maq ' + m.cls + '">' + cab + '<div class="mb"><div class="ord">' + ico('layers') + '<span class="t"><b>Sin pedido en curso</b><small>Antes de producir, indica el pedido, el tipo de papel y la medida.</small></span></div>' +
+      '<button class="btn plus" type="button" data-ini="' + m.id + '">' + ico('play') + ' Iniciar producción</button></div></div>';
+    return '<div class="maq ' + m.cls + '">' + cab + '<div class="mb">' +
+      '<div class="ord">' + ico('layers') + '<span class="t"><b>' + esc(txtOrden(o)) + '</b><small>Iniciado ' + esc(fecha(dstr(new Date(o.iniciado)))) + ' ' + esc(hora(o.iniciado)) + (o.iniciado_por ? ' · ' + esc(quien(o.iniciado_por)) : '') + '</small><small>' + (isDir ? 'Total del pedido: ' : 'Tus pallets en este pedido: ') + '<b class="num">' + f(rO.uni) + ' ' + m.unidad + '</b> (' + esc(txtRes(m, rO)) + ')</small></span></div>' +
+      '<p class="cnt">Tus registros de hoy: <b class="num">' + f(rH.uni) + ' ' + m.unidad + '</b> · ' + esc(txtRes(m, rH)) + '</p>' +
+      '<button class="btn plus" type="button" data-plus="' + m.id + '">' + ico('plus') + ' 1 pallet completo</button>' +
+      '<div class="tri"><button class="btn s" type="button" data-inc="' + m.id + '">' + ico('box') + 'Pallet incompleto</button><button class="btn s" type="button" data-ini="' + m.id + '">' + ico('swap') + 'Cambiar pedido</button><button class="btn s" type="button" data-fin="' + m.id + '">' + ico('check') + 'Terminar pedido</button></div></div></div>';
   }).join('');
 }
 $('maqs').addEventListener('click', async e => {
   const bp = e.target.closest('[data-plus]'), bi = e.target.closest('[data-inc]'), bo = e.target.closest('[data-ini]'), bf = e.target.closest('[data-fin]');
   if (bp) {
     const m = maq(bp.dataset.plus); bp.disabled = true;
-    try { await insertarPallet(m, m.capacidad, true); toast('✓ Pallet ' + m.nombre + ' registrado (' + m.capacidad + ' ' + m.unidad + ')'); }
+    try { await insertarPallet(m, m.capacidad, true); toast('✓ Pallet ' + m.nombre + ' registrado (' + m.capacidad + ' ' + m.unidad + ')'); celebrar(m, '+' + m.capacidad + ' ' + m.unidad); }
     catch (err) { console.error(err); toast('No se pudo guardar: ' + errTxt(err), 8000); }
     finally { setTimeout(() => { const b = document.querySelector('[data-plus="' + m.id + '"]'); if (b) b.disabled = false; }, 1200); }
   }
@@ -259,6 +283,14 @@ async function insertarPallet(m, unidades, completo, fechaSel) {
   if (error) throw error;
   pallets.unshift({ ...data, fecha: String(data.fecha).slice(0, 10), unidades: +data.unidades });
   render();
+}
+function celebrar(m, txt) {
+  const b = document.querySelector('[data-plus="' + m.id + '"]'); if (!b) return;
+  const card = b.closest('.maq'), mb = b.closest('.mb');
+  b.classList.add('ok'); card.classList.add('ok');
+  const fl = document.createElement('span'); fl.className = 'flota'; fl.textContent = txt; fl.style.top = (b.offsetTop - 8) + 'px'; mb.appendChild(fl);
+  setTimeout(() => { fl.remove(); b.classList.remove('ok'); card.classList.remove('ok'); }, 1150);
+  if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) {}
 }
 function sugerencias(mid, campo) { return [...new Set(ordenes.filter(o => o.maquina === mid && o[campo]).map(o => o[campo]))].slice(0, 30); }
 function formOrden(m) {
@@ -307,7 +339,7 @@ function formIncompleto(m) {
     const u = Math.floor(num($('i-u').value)), fe = $('i-f').value;
     if (!u) { toast('Escribe la cantidad'); return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(fe)) { toast('Elige una fecha'); return; }
-    try { await insertarPallet(m, u, u >= m.capacidad, fe); cerrarModal(); toast('✓ Guardado: ' + u + ' ' + m.unidad + ' en ' + m.nombre); }
+    try { await insertarPallet(m, u, u >= m.capacidad, fe); cerrarModal(); toast('✓ Guardado: ' + u + ' ' + m.unidad + ' en ' + m.nombre); celebrar(m, '+' + u + ' ' + m.unidad); }
     catch (err) { console.error(err); toast('No se pudo guardar: ' + errTxt(err), 8000); }
   };
 }
@@ -315,10 +347,10 @@ function listaPallets(list, conFecha) {
   if (!list.length) return '<p class="vacio">Sin pallets registrados.</p>';
   return '<ul class="items">' + list.map(p => {
     const m = maq(p.maquina);
-    return '<li><span class="tag ' + esc(p.maquina) + '">' + esc(m.nombre) + '</span>' +
+    return '<li><span class="ev-ic" style="color:' + (p.maquina === 'M' ? 'var(--d)' : 'var(--b)') + '">' + ico('clock') + '</span>' +
       '<span class="t"><b class="num">' + f(p.unidades) + ' ' + esc(m.unidad) + '</b>' + (p.completo ? '' : ' <span class="tag inc">incompleto</span>') +
-      '<small>' + (conFecha ? esc(fecha(p.fecha)) + ' · ' : '') + esc(hora(p.creado)) + ' · ' + esc(nombreDe(p)) + (p.pedido ? ' · Pedido ' + esc(p.pedido) : '') + '</small></span>' +
-      (puedeEditarP(p) ? '<button class="del" type="button" data-del="' + esc(p.id) + '">Borrar</button>' : '') + '</li>';
+      ' <span class="tag ' + esc(p.maquina) + '">' + esc(m.nombre) + '</span><small>' + (conFecha ? esc(fecha(p.fecha)) + ' · ' : '') + esc(hora(p.creado)) + ' · ' + esc(nombreDe(p)) + (p.pedido ? ' · Pedido ' + esc(p.pedido) : '') + '</small></span>' +
+      (puedeEditarP(p) ? '<button class="del" type="button" data-del="' + esc(p.id) + '" aria-label="Borrar">' + ico('trash') + '</button>' : '') + '</li>';
   }).join('') + '</ul>';
 }
 async function borrarPallet(id) {
@@ -377,22 +409,22 @@ function porDia() {
 function render() {
   if (!me || !rol) return;
   const hoy = hoyStr();
-  $('yo').innerHTML = esc(me.nombre || quien(me.email)) + (rol !== 'trabajador' ? ' <b>' + ROLES[rol] + '</b>' : '');
+  $('yo').textContent = iniciales(me.nombre || quien(me.email)); $('yo').title = 'Mi cuenta';
   const quienVe = isDir ? (ver ? nombreId(ver) : 'todo el equipo') : '';
-  $('hoy-t').textContent = 'Producción de hoy' + (isDir ? ' · ' + quienVe : '');
+  $('hoy-t').innerHTML = ico('layers') + ' Producción de hoy' + (isDir ? ' <span class="mut">· ' + esc(quienVe) + '</span>' : '');
 
   /* Inicio */
   renderMiAsig();
   const pHoy = resumenP(visP().filter(p => p.fecha === hoy)), rHoy = visR().filter(r => r.fecha === hoy);
-  $('hoy-kp').innerHTML = MAQUINAS.map(m => { const o = ordenActiva(m.id); return '<div class="k' + (m.cls ? ' g' : '') + '"><small>' + esc(m.nombre) + '</small><b class="num">' + f(pHoy[m.id].uni) + '</b><i>' + m.unidad + ' · ' + esc(txtRes(m, pHoy[m.id])) + (o ? '<br>' + esc(txtOrden(o)) : '') + '</i></div>'; }).join('') +
-    '<div class="k a"><small>Papel recuperado</small><b class="num">' + (rHoy.length ? f(rHoy.reduce((s, r) => s + m2(r), 0)) : '—') + '</b><i>m² · ' + f(rHoy.reduce((s, r) => s + r.b + r.c + r.d, 0)) + ' cajas</i></div>';
+  $('hoy-kp').innerHTML = MAQUINAS.map(m => { const o = ordenActiva(m.id), x = pHoy[m.id]; return kCard(m.cls ? 'g' : '', icoMaq(m), esc(m.nombre), f(x.uni) + ' ' + m.unidad + ' · ' + x.pal + (x.pal === 1 ? ' pallet' : ' pallets'), o ? esc(txtOrden(o)) : 'Sin pedido en curso', '#registrar'); }).join('') +
+    kCard('a', ico('rec'), 'Papel recuperado', (rHoy.length ? f(rHoy.reduce((s, r) => s + m2(r), 0)) : '0') + ' m² · ' + f(rHoy.reduce((s, r) => s + r.b + r.c + r.d, 0)) + ' cajas', '', '#papel');
   $('prox').innerHTML = proximasHtml();
   $('ult').innerHTML = listaPallets(visP().slice(0, 8), true);
 
   /* Registrar */
   renderMaquinas();
   const hoyL = (isDir ? visP() : pallets.filter(p => p.user_id === me.id)).filter(p => p.fecha === hoy);
-  $('hoy-lista-t').textContent = isDir ? 'Pallets anotados hoy (' + quienVe + ')' : 'Tus pallets de hoy';
+  $('hoy-lista-t').innerHTML = ico('layers') + ' ' + esc(isDir ? 'Pallets anotados hoy (' + quienVe + ')' : 'Tus pallets de hoy');
   $('hoy-lista').innerHTML = listaPallets(hoyL, false) + (isDir ? '' : '<p class="mut">Puedes borrar lo que anotaste hoy. Después, solo el director puede corregir.</p>');
 
   renderHist(); renderStats(); renderGraf(); renderItin(); renderCal();
@@ -418,17 +450,18 @@ const esAlm = t => !!t && normTxt(t.nombre) === 'almuerzo';
 function celInfo(v) { if (!v) return null; const t = v.tid != null ? tarea(v.tid) : null; if (t) return { nombre: t.nombre, color: t.color, alm: esAlm(t) }; if (v.texto) return { nombre: v.texto, color: '#ffffff', libre: true }; return null; }
 function avisoDia(fe) {
   const fer = feriadoDe(fe), ev = fechas.filter(x => x.fecha === fe);
-  const items = [...(fer ? ['<b>Feriado:</b> ' + esc(fer.nombre) + (fer.irrenunciable ? ' (irrenunciable)' : '')] : []), ...ev.map(x => '<b>' + esc(x.tipo) + ':</b> ' + esc(x.titulo))];
-  return items.length ? '<div class="aviso-dia' + (fer || ev.some(x => x.tipo === 'Feriado') ? ' fer' : '') + '">' + items.join('<br>') + '</div>' : '';
+  const chips = [...(fer ? ['<span class="chipa fer">' + ico('cal') + 'Feriado: ' + esc(fer.nombre) + '</span>'] : []), ...ev.map(x => '<span class="chipa' + (x.tipo === 'Feriado' ? ' fer' : '') + '">' + ico(x.tipo === 'Feriado' ? 'cal' : 'user') + esc(x.tipo === 'Feriado' ? 'Feriado: ' + x.titulo : x.titulo) + '</span>')];
+  return chips.length ? '<div class="aviso-dia">' + chips.join('') + '</div>' : '';
 }
 function renderMiAsig() {
   const yo = miPersonal(), hoy = hoyStr(), ahora = bloqueAhora(hoy), av = avisoDia(hoy);
-  if (!yo) { $('mi-asig').innerHTML = av; return; }
+  const fila = '<a class="urow" href="#cuenta"><span class="av">' + esc(iniciales(me.nombre || quien(me.email))) + '</span><span><b>' + esc(me.nombre || quien(me.email)) + '</b><span class="badge">' + ROLES[rol] + '</span></span>' + ico('chev', 'chev') + '</a>';
+  if (!yo) { $('mi-asig').innerHTML = fila + av; return; }
   const celdas = BLOQUES.map((b, i) => ({ b, i, c: celInfo(itinHoy.get(yo.id + '|' + i)) }));
   const actual = celdas[ahora] && celdas[ahora].c;
-  $('mi-asig').innerHTML = av + '<div class="mio"><small class="mut">Tu asignación de hoy · ' + esc(fechaLarga(hoy)) + '</small>' +
-    '<h3 class="ahora">' + (actual ? esc(actual.nombre) : (celdas.some(x => x.c) ? 'Sin asignación en este horario' : 'Aún no tienes asignación para hoy')) + '</h3>' +
-    '<div class="bl">' + celdas.map(x => '<div' + (x.i === ahora ? ' class="on"' : '') + '><small>' + x.b.lab + (x.i === ahora ? ' · ahora' : '') + '</small>' + (x.c ? esc(x.c.nombre) : '—') + '</div>').join('') + '</div></div>';
+  $('mi-asig').innerHTML = fila + av + '<div class="hero"><small class="t1">Tu asignación de hoy</small><small>' + esc(fechaLarga(hoy)) + (ahora >= 0 ? ' · ' + BLOQUES[ahora].lab : '') + '</small>' +
+    '<div class="big">' + (actual ? esc(actual.nombre) : (celdas.some(x => x.c) ? 'Sin asignación ahora' : 'Aún sin asignación')) + '</div>' + ico('box', 'bg') + '</div>' +
+    '<div class="tl">' + celdas.map(x => '<div' + (x.i === ahora ? ' class="on"' : '') + '>' + x.b.lab.replace('–', '–<br>') + '<small>' + (x.c ? esc(x.c.nombre) : '—') + '</small></div>').join('') + '</div>';
 }
 
 /* ---------- Próximas fechas ---------- */
@@ -441,13 +474,13 @@ function eventosRango(desde, hasta) {
 const colTipo = t => (TIPOS_FECHA.find(x => x.id === t) || TIPOS_FECHA[TIPOS_FECHA.length - 1]).col;
 function listaEventos(list, editable) {
   if (!list.length) return '<p class="vacio">Sin fechas.</p>';
-  return '<ul class="items">' + list.map(x => '<li><span class="dot" style="background:' + colTipo(x.tipo) + '"></span><span class="t"><b>' + esc(x.titulo) + '</b><small>' + esc(fechaLarga(x.fecha)) + ' · ' + esc(x.tipo) + (x.auto ? ' (automático)' : '') + (x.notas ? ' · ' + esc(x.notas) : '') + '</small></span>' +
-    (editable && !x.auto ? '<button class="del" type="button" data-fdel="' + x.id + '">Borrar</button>' : '') + '</li>').join('') + '</ul>';
+  return '<ul class="items">' + list.map(x => '<li><span class="ev-ic" style="color:' + colTipo(x.tipo) + '">' + ico('cal') + '</span><span class="t"><b>' + esc(x.titulo) + '</b><small>' + esc(fechaLarga(x.fecha)) + ' · ' + esc(x.tipo) + (x.auto ? ' (automático)' : '') + (x.notas ? ' · ' + esc(x.notas) : '') + '</small></span>' +
+    (editable && !x.auto ? '<button class="del" type="button" data-fdel="' + x.id + '" aria-label="Borrar">' + ico('trash') + '</button>' : '') + '</li>').join('') + '</ul>';
 }
 function proximasHtml() {
   const hoy = hoyStr(), d = pd(hoy); d.setDate(d.getDate() + 45);
   const list = eventosRango(hoy, dstr(d)).slice(0, 4);
-  return list.length ? '<h3>Próximas fechas</h3>' + listaEventos(list, false) : '';
+  return list.length ? '<h3>' + ico('cal') + ' Próximas fechas</h3><div class="listc">' + listaEventos(list, false) + '</div>' : '';
 }
 
 /* =============================================================
@@ -456,6 +489,7 @@ function proximasHtml() {
 document.querySelectorAll('#a-tabs .tab').forEach(t => t.addEventListener('click', () => {
   document.querySelectorAll('#a-tabs .tab').forEach(x => x.classList.toggle('on', x === t));
   $('a-dia').hidden = t.dataset.a !== 'dia'; $('a-cal').hidden = t.dataset.a !== 'cal';
+  if (t.dataset.a === 'cal') animar('cal-grid', 900);
 }));
 async function cargarItin() {
   if (!me || !rol) return;
@@ -607,8 +641,8 @@ function renderCal() {
   $('cal-ayuda').textContent = canItin ? 'Toca un día para ver sus fechas o agregar una nueva.' : 'Toca un día para ver sus fechas.';
   $('cal-lista').innerHTML = listaEventos(evs, canItin);
 }
-$('cal-prev').addEventListener('click', () => { const [y, m] = calMes.split('-').map(Number); const d = new Date(y, m - 2, 1); calMes = d.getFullYear() + '-' + pad(d.getMonth() + 1); renderCal(); });
-$('cal-next').addEventListener('click', () => { const [y, m] = calMes.split('-').map(Number); const d = new Date(y, m, 1); calMes = d.getFullYear() + '-' + pad(d.getMonth() + 1); renderCal(); });
+$('cal-prev').addEventListener('click', () => { const [y, m] = calMes.split('-').map(Number); const d = new Date(y, m - 2, 1); calMes = d.getFullYear() + '-' + pad(d.getMonth() + 1); renderCal(); animar('cal-grid', 900); });
+$('cal-next').addEventListener('click', () => { const [y, m] = calMes.split('-').map(Number); const d = new Date(y, m, 1); calMes = d.getFullYear() + '-' + pad(d.getMonth() + 1); renderCal(); animar('cal-grid', 900); });
 $('cal-grid').addEventListener('click', e => { const b = e.target.closest('[data-dia]'); if (b) abrirDiaCal(b.dataset.dia); });
 function abrirDiaCal(fe) {
   const evs = eventosRango(fe, fe);
@@ -702,9 +736,9 @@ const GSERIES = [
   { id: 'rec', nom: 'Papel recuperado', uni: 'm²', col: 'var(--c)', val: d => d.rec }
 ];
 $('g-serie').innerHTML = '<option value="todas">Todas juntas</option>' + GSERIES.map(g => '<option value="' + g.id + '">' + esc(g.nom + ' (' + g.uni + ')') + '</option>').join('');
-$('g-serie').addEventListener('change', renderGraf);
+$('g-serie').addEventListener('change', () => { renderGraf(); animar('graf', 1600); });
 document.querySelectorAll('#g-per .tab').forEach(t => t.addEventListener('click', () => {
-  gPer = t.dataset.p; document.querySelectorAll('#g-per .tab').forEach(x => x.classList.toggle('on', x === t)); renderGraf();
+  gPer = t.dataset.p; document.querySelectorAll('#g-per .tab').forEach(x => x.classList.toggle('on', x === t)); renderGraf(); animar('graf', 1600);
 }));
 function periodos() {
   const hoy = new Date(), out = [];
@@ -725,7 +759,7 @@ function linea(serie, pers, sumas, alto, W) {
   [0, .5, 1].forEach(t => { const v = nice * t, y = Y(v); s += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + y + '" y2="' + y + '" stroke="var(--line)"/><text x="' + (L - 6) + '" y="' + (y + 4) + '" text-anchor="end" class="ax">' + esc(f(v)) + '</text>'; });
   const pts = vals.map((v, i) => X(i) + ',' + Y(v)).join(' ');
   s += '<polygon points="' + L + ',' + Y(0) + ' ' + pts + ' ' + X(n - 1) + ',' + Y(0) + '" fill="' + serie.col + '" opacity=".12"/>';
-  s += '<polyline points="' + pts + '" fill="none" stroke="' + serie.col + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
+  s += '<polyline pathLength="1" points="' + pts + '" fill="none" stroke="' + serie.col + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
   const paso = n > 12 ? 5 : 1;
   pers.forEach((p, i) => {
     if (vals[i] || n <= 12) s += '<circle cx="' + X(i) + '" cy="' + Y(vals[i]) + '" r="' + (n > 12 ? 3 : 4) + '" fill="' + serie.col + '"/>';
@@ -783,8 +817,8 @@ function renderStats() {
   const tot = (list, fn) => list.reduce((s, d) => s + fn(d), 0), diasCon = (list, fn) => list.filter(d => fn(d) > 0).length;
   $('s-kp').innerHTML = MAQUINAS.map(m => {
     const fn = d => d.p[m.id].uni, t = tot(dias, fn), n = diasCon(dias, fn), pal = tot(dias, d => d.p[m.id].pal);
-    return '<div class="k' + (m.cls ? ' g' : '') + '"><small>' + esc(m.nombre) + ' · acumulado</small><b class="num">' + f(t) + '</b><i>' + m.unidad + ' · ' + f(pal) + ' pallets · prom. ' + (n ? f(t / n) : '—') + ' por día · este mes ' + f(tot(mesD, fn)) + '</i></div>';
-  }).join('') + (() => { const fn = d => d.rec, t = tot(dias, fn), n = diasCon(dias, fn); return '<div class="k a"><small>Papel recuperado · acumulado</small><b class="num">' + f(t) + '</b><i>m² · prom. ' + (n ? f(t / n) : '—') + ' por día · este mes ' + f(tot(mesD, fn)) + '</i></div>'; })();
+    return kCard(m.cls ? 'g' : '', icoMaq(m), esc(m.nombre) + ' · acumulado', f(t) + ' ' + m.unidad, f(pal) + ' pallets · prom. ' + (n ? f(t / n) : '—') + ' por día · este mes ' + f(tot(mesD, fn)));
+  }).join('') + (() => { const fn = d => d.rec, t = tot(dias, fn), n = diasCon(dias, fn); return kCard('a', ico('rec'), 'Papel recuperado · acumulado', f(t) + ' m²', 'prom. ' + (n ? f(t / n) : '—') + ' por día · este mes ' + f(tot(mesD, fn))); })();
   if (isDir && !ver) {
     const us = new Map(), get = u => { if (!us.has(u)) us.set(u, { u, rec: 0, x: Object.fromEntries(MAQUINAS.map(m => [m.id, 0])) }); return us.get(u); };
     pallets.filter(p => p.fecha.startsWith(mk)).forEach(p => { const o = get(p.user_id); o.x[p.maquina] = (o.x[p.maquina] || 0) + p.unidades; });
