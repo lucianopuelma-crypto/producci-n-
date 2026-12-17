@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Control de producción</title>
+<meta name="theme-color" content="#111418">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Producción">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header><div class="hw">
+ <h1>Control de <span>producción</span></h1>
+ <nav id="nav">
+  <a href="#inicio" data-v="inicio"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>Inicio</a>
+  <a href="#registrar" data-v="registrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Registrar</a>
+  <a href="#historial" data-v="historial"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Historial</a>
+  <a href="#estadisticas" data-v="estadisticas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Estadísticas</a>
+ </nav>
+ <button id="salir" class="lnk" type="button" hidden>Cerrar sesión</button>
+</div></header>
+<p id="estado"></p>
+
+<main>
+
+<section class="v" id="v-login">
+ <h2>Ingresar</h2>
+ <form id="flogin" class="login">
+  <label for="l-email">Correo</label>
+  <input type="email" id="l-email" autocomplete="username" required>
+  <label for="l-pass">Contraseña</label>
+  <input type="password" id="l-pass" autocomplete="current-password" required>
+  <button class="btn" id="l-btn" type="submit">Entrar</button>
+  <p id="l-err" class="err"></p>
+ </form>
+</section>
+
+<section class="v" id="v-inicio">
+ <h2 id="hoy-t">Hoy</h2>
+ <div class="kp">
+  <div class="k r"><small>Producción del día</small><b class="num" id="d-prod">—</b><i id="d-det">Sin registro para hoy</i></div>
+  <div class="k g"><small>Papel recuperado del día</small><b class="num" id="d-rec">—</b><i>m²</i></div>
+  <div class="k"><small>Producción acumulada</small><b class="num" id="d-acum">—</b><i id="d-dias">m²</i></div>
+  <div class="k a"><small>Producción del mes</small><b class="num" id="d-mes">—</b><i id="d-mes-i">m²</i></div>
+ </div>
+ <button class="btn" id="ir-hoy" type="button">Registrar producción de hoy</button>
+ <h3>Últimos registros</h3>
+ <div id="ult"></div>
+</section>
+
+<section class="v" id="v-registrar">
+ <h2 id="f-tit">Registrar producción</h2>
+ <form id="frm" novalidate>
+  <div class="grp">
+   <div class="row"><label for="f-fecha">Fecha</label><input type="date" id="f-fecha" required></div>
+   <p id="aviso"></p>
+  </div>
+  <div class="grp">
+   <h4>Cajas producidas</h4>
+   <div class="row"><label for="f-b"><span class="dot" style="background:var(--b)"></span>Cajas B<small>5 rollos × 10 m² = 50 m²</small></label><input type="number" id="f-b" min="0" step="1" inputmode="numeric" value="0"></div>
+   <div class="row"><label for="f-c"><span class="dot" style="background:var(--c)"></span>Cajas C<small>4 rollos × 20 m² = 80 m²</small></label><input type="number" id="f-c" min="0" step="1" inputmode="numeric" value="0"></div>
+   <div class="row"><label for="f-d"><span class="dot" style="background:var(--d)"></span>Cajas D<small>3 rollos × 30 m² = 90 m²</small></label><input type="number" id="f-d" min="0" step="1" inputmode="numeric" value="0"></div>
+   <div class="tot"><span>Producción total</span><b class="num"><span id="f-prod">0</span> m²</b></div>
+  </div>
+  <div class="grp">
+   <h4>Papel recuperado</h4>
+   <div class="row"><label for="f-rb">Rollos tipo B<small>10 m² por rollo</small></label><input type="number" id="f-rb" min="0" step="any" inputmode="decimal" value="0"></div>
+   <div class="row"><label for="f-rc">Rollos tipo C<small>20 m² por rollo</small></label><input type="number" id="f-rc" min="0" step="any" inputmode="decimal" value="0"></div>
+   <div class="row"><label for="f-rd">Rollos tipo D<small>30 m² por rollo</small></label><input type="number" id="f-rd" min="0" step="any" inputmode="decimal" value="0"></div>
+   <div class="row"><label for="f-ro">Otros m²<small>Si lo mides directo en m²</small></label><input type="number" id="f-ro" min="0" step="any" inputmode="decimal" value="0"></div>
+   <div class="tot"><span>Papel recuperado</span><b class="num"><span id="f-rec">0</span> m²</b></div>
+  </div>
+  <div class="acc">
+   <button class="btn" id="guardar" type="submit">Guardar registro</button>
+   <button class="btn s" id="limpiar" type="button">Limpiar</button>
+  </div>
+  <button id="borrar" class="lnk red" type="button" hidden>Eliminar el registro de esta fecha</button>
+ </form>
+</section>
+
+<section class="v" id="v-historial">
+ <h2>Historial</h2>
+ <div class="flt">
+  <label for="h-mes">Mes</label>
+  <select id="h-mes"><option value="">Todos</option></select>
+ </div>
+ <div class="acc">
+  <button class="btn s" id="xls" type="button">Exportar a Excel</button>
+  <button class="btn s" id="bak" type="button">Descargar respaldo</button>
+  <label class="btn s fil">Importar respaldo<input type="file" id="imp" accept=".json,application/json" hidden></label>
+ </div>
+ <p class="mut">Toca un registro para editarlo.</p>
+ <div id="hist"></div>
+</section>
+
+<section class="v" id="v-estadisticas">
+ <h2>Estadísticas</h2>
+ <div class="kp">
+  <div class="k r"><small>Producción acumulada</small><b class="num" id="s-acum">—</b><i>m²</i></div>
+  <div class="k g"><small>Papel recuperado acumulado</small><b class="num" id="s-rec">—</b><i>m²</i></div>
+  <div class="k"><small>Promedio diario de producción</small><b class="num" id="s-prom">—</b><i id="s-dias">m² por día registrado</i></div>
+  <div class="k a"><small>Promedio diario de papel recuperado</small><b class="num" id="s-promr">—</b><i>m² por día registrado</i></div>
+ </div>
+ <h3>Evolución de la producción (últimos 30 registros)</h3>
+ <div class="chart" id="chart"></div>
+ <div class="cx"><span id="cx1"></span><span id="cx2"></span></div>
+ <p id="tip"></p>
+ <h3>Por semana</h3>
+ <div id="sem"></div>
+ <h3>Por mes</h3>
+ <div id="mes"></div>
+ <p class="mut">Los promedios dividen por los días que tienen registro; los días sin registro no se cuentan.</p>
+</section>
+</main>
+
+<div id="modal" role="dialog" aria-modal="true"><div><p id="m-txt"></p><div class="acc"><button class="btn" id="m-si" type="button">Aceptar</button><button class="btn s" id="m-no" type="button">Cancelar</button></div></div></div>
+<div id="toast" role="status"></div>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
