@@ -1,20 +1,32 @@
 /* =============================================================
-   Control de producción v2
-   - Pallets por máquina: C2 (35 cajas) y M (60 bobinas)
-   - Registro diario: cajas B/C/D (50/80/90 m²) y papel recuperado
-   - Trabajador ve lo suyo; director ve todo el equipo
+   Control de producción v4
+   - Pallets por máquina con pedido, tipo de papel y medida
+   - Papel recuperado: cajas B/C/D (50/80/90 m²)
+   - Asignación diaria + calendario con feriados de Chile
+   - Roles: trabajador, supervisor, director (admin)
    ============================================================= */
 (function () {
 'use strict';
 
-/* ---------- Configuración de máquinas (editar aquí si cambian) ---------- */
+/* ---------- Configuración ---------- */
 const MAQUINAS = [
-  { id: 'C2', nombre: 'Calandra 2', capacidad: 35, unidad: 'cajas', cls: '' },
-  { id: 'M',  nombre: 'Emerson',    capacidad: 60, unidad: 'bobinas', cls: 'm' }
+  { id: 'C2', nombre: 'Calandra 2', capacidad: 35, unidad: 'cajas', cls: '', col: 'var(--b)' },
+  { id: 'M',  nombre: 'Emerson',    capacidad: 60, unidad: 'bobinas', cls: 'm', col: 'var(--d)' }
 ];
-const M2 = { b: 50, c: 80, d: 90 };       // m² por caja
-const RM2 = { rb: 10, rc: 20, rd: 30 };   // m² por rollo recuperado
-const FIELDS = ['b', 'c', 'd', 'rb', 'rc', 'rd', 'ro'];
+const M2 = { b: 50, c: 80, d: 90 };   // m² por caja de papel recuperado
+const BLOQUES = [
+  { lab: 'Mañana', desde: 0, hasta: 750 },
+  { lab: '12:30–13:00', desde: 750, hasta: 780 },
+  { lab: '13:00–13:30', desde: 780, hasta: 810 },
+  { lab: '13:30–14:00', desde: 810, hasta: 840 },
+  { lab: 'Tarde', desde: 840, hasta: 1440 }
+];
+const TIPOS_FECHA = [
+  { id: 'Feriado', col: '#e6261f' }, { id: 'Mantención programada', col: '#00a05a' },
+  { id: 'Auditoría / visita', col: '#0a5cff' }, { id: 'Capacitación', col: '#8e44ad' },
+  { id: 'Cumpleaños', col: '#e84393' }, { id: 'Despacho importante', col: '#e08e00' }, { id: 'Otro', col: '#7f8c8d' }
+];
+const ROLES = { trabajador: 'Trabajador', supervisor: 'Supervisor', director: 'Director' };
 
 /* ---------- Utilidades ---------- */
 const $ = id => document.getElementById(id);
@@ -26,23 +38,74 @@ const dstr = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.ge
 const hoyStr = () => dstr(new Date());
 const pd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const fecha = s => pd(s).toLocaleDateString('es-CL', { weekday: 'short', day: '2-digit', month: '2-digit', year: 'numeric' });
+const fechaLarga = s => { const t = pd(s).toLocaleDateString('es-CL', { weekday: 'long', day: 'numeric', month: 'long' }); return t[0].toUpperCase() + t.slice(1); };
 const hora = iso => new Date(iso).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' });
 const mesNom = k => { const [y, m] = k.split('-').map(Number); const t = new Date(y, m - 1, 1).toLocaleDateString('es-CL', { month: 'long', year: 'numeric' }); return t[0].toUpperCase() + t.slice(1); };
 const lunes = s => { const d = pd(s); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return dstr(d); };
 const num = v => { const x = parseFloat(v); return isFinite(x) && x > 0 ? x : 0; };
-const prod = r => (r.b || 0) * M2.b + (r.c || 0) * M2.c + (r.d || 0) * M2.d;
-const rec = r => (r.rb || 0) * RM2.rb + (r.rc || 0) * RM2.rc + (r.rd || 0) * RM2.rd + (r.ro || 0);
+const m2 = r => (r.b || 0) * M2.b + (r.c || 0) * M2.c + (r.d || 0) * M2.d;
 const quien = e => e ? String(e).split('@')[0] : '—';
-const maq = id => MAQUINAS.find(m => m.id === id) || { id, nombre: 'Máquina ' + id, capacidad: 1, unidad: 'unidades', cls: '' };
+const maq = id => MAQUINAS.find(m => m.id === id) || { id, nombre: 'Máquina ' + id, capacidad: 1, unidad: 'unidades', cls: '', col: 'var(--mut)' };
 const errTxt = err => (err && (err.message || err.error_description || err.details || err.hint)) || String(err);
+const normTxt = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const limpio = s => String(s || '').trim().replace(/\s+/g, ' ');
+const colorOk = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#e3e3e3';
+function txtColor(hex) { const n = parseInt(colorOk(hex).slice(1), 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#111' : '#fff'; }
+const estiloC = c => 'background:' + colorOk(c) + ';color:' + txtColor(c);
+
+/* ---------- Feriados nacionales de Chile (cálculo automático, validado con 2026 y 2027) ---------- */
+function solsticioJunio(y) {
+  const Y = (y - 2000) / 1000;
+  const JDE0 = 2451716.56767 + 365241.62603 * Y + 0.00325 * Y * Y + 0.00888 * Y ** 3 - 0.00030 * Y ** 4;
+  const T = (JDE0 - 2451545.0) / 36525, W = (35999.373 * T - 2.47) * Math.PI / 180;
+  const dl = 1 + 0.0334 * Math.cos(W) + 0.0007 * Math.cos(2 * W);
+  const A = [485,203,199,182,156,136,77,74,70,58,52,50,45,44,29,18,17,16,14,12,12,12,9,8];
+  const B = [324.96,337.23,342.08,27.85,73.14,171.52,222.54,296.72,243.58,119.81,297.17,21.02,247.54,325.15,60.93,155.12,288.79,198.04,199.76,95.39,287.11,320.81,227.73,15.45];
+  const C = [1934.136,32964.467,20.186,445267.112,45036.886,22518.443,65928.934,3034.906,9037.513,33718.147,150.678,2281.226,29929.562,31555.956,4443.417,67555.328,4562.452,62894.029,31436.921,14577.848,31931.756,34777.259,1222.114,16859.074];
+  let S = 0; for (let i = 0; i < 24; i++) S += A[i] * Math.cos((B[i] + C[i] * T) * Math.PI / 180);
+  const JDE = JDE0 + 0.00001 * S / dl;
+  const d = new Date((JDE - 2440587.5) * 86400000 - 70000 - 4 * 3600000);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+}
+function pascua(y) {
+  const a = y % 19, b = Math.floor(y / 100), c = y % 100, d = Math.floor(b / 4), e = b % 4, f2 = Math.floor((b + 8) / 25), g = Math.floor((b - f2 + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30, i = Math.floor(c / 4), k = c % 4, l = (32 + 2 * e + 2 * i - h - k) % 7, m = Math.floor((a + 11 * h + 22 * l) / 451);
+  return Date.UTC(y, Math.floor((h + l - 7 * m + 114) / 31) - 1, ((h + l - 7 * m + 114) % 31) + 1);
+}
+const ferCache = new Map();
+function feriadosCL(y) {
+  if (ferCache.has(y)) return ferCache.get(y);
+  const DIA = 86400000, out = [], iso = t => new Date(t).toISOString().slice(0, 10);
+  const add = (t, nombre, irr) => out.push({ fecha: iso(t), nombre, irrenunciable: !!irr });
+  const F = (m, d) => Date.UTC(y, m - 1, d), dow = t => new Date(t).getUTCDay();
+  const aLunes = t => { const w = dow(t); return w === 2 ? t - DIA : w === 3 ? t - 2 * DIA : w === 4 ? t + 4 * DIA : w === 5 ? t + 3 * DIA : t; };
+  add(F(1, 1), 'Año Nuevo', true);
+  if (dow(F(1, 1)) === 0) add(F(1, 2), 'Feriado adicional de Año Nuevo');
+  const P = pascua(y); add(P - 2 * DIA, 'Viernes Santo'); add(P - DIA, 'Sábado Santo');
+  add(F(5, 1), 'Día del Trabajo', true); add(F(5, 21), 'Día de las Glorias Navales');
+  add(solsticioJunio(y), 'Día Nacional de los Pueblos Indígenas');
+  add(aLunes(F(6, 29)), 'San Pedro y San Pablo');
+  add(F(7, 16), 'Día de la Virgen del Carmen'); add(F(8, 15), 'Asunción de la Virgen');
+  const s18 = dow(F(9, 18));
+  if (s18 === 2 || s18 === 6) add(F(9, 17), 'Feriado adicional de Fiestas Patrias');
+  add(F(9, 18), 'Independencia Nacional', true); add(F(9, 19), 'Día de las Glorias del Ejército', true);
+  if (s18 === 3) add(F(9, 20), 'Feriado adicional de Fiestas Patrias');
+  add(aLunes(F(10, 12)), 'Encuentro de Dos Mundos');
+  const o31 = dow(F(10, 31));
+  add(o31 === 2 ? F(10, 27) : o31 === 3 ? F(11, 2) : F(10, 31), 'Día de las Iglesias Evangélicas y Protestantes');
+  add(F(11, 1), 'Día de Todos los Santos'); add(F(12, 8), 'Inmaculada Concepción'); add(F(12, 25), 'Navidad', true);
+  out.sort((a, b) => a.fecha < b.fecha ? -1 : 1);
+  ferCache.set(y, out); return out;
+}
+const feriadoDe = fe => feriadosCL(+fe.slice(0, 4)).find(x => x.fecha === fe);
 
 /* ---------- Estado ---------- */
 const CFG = window.APP_CONFIG || {};
-let sb = null, me = null, isDir = false;
-const perf = new Map();   // user_id -> nombre
-let registros = [], pallets = [];
-let ver = '';                 // filtro de usuario (solo director)
-let histTab = 'pallets', modoDia = 'cajas', ultimaCarga = null;
+let sb = null, me = null, rol = null, isDir = false, canItin = false;
+let registros = [], pallets = [], ordenes = [], fechas = [], accesos = [];
+let personal = [], tareas = [], itin = new Map(), itFecha = hoyStr(), itinHoy = new Map();
+const perf = new Map();
+let ver = '', histTab = 'pallets', gPer = 'dia', calMes = hoyStr().slice(0, 7), nombreObligatorio = false;
 
 function toast(t, ms) { const e = $('toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('on'), ms || 2400); }
 function estado(t, cls) { const e = $('estado'); e.textContent = t || ''; e.className = cls || ''; }
@@ -61,100 +124,123 @@ function confirmar(texto, ok) {
   });
 }
 
-/* ---------- Datos visibles según filtro ---------- */
+/* ---------- Nombres ---------- */
 const visR = () => registros.filter(r => !ver || r.user_id === ver);
 const visP = () => pallets.filter(p => !ver || p.user_id === ver);
 const nombreDe = x => (x && (perf.get(x.user_id) || x.autor_nombre || quien(x.autor_email))) || '—';
-const nombreId = id => perf.get(id) || (([...registros, ...pallets].find(x => x.user_id === id)) ? nombreDe([...registros, ...pallets].find(x => x.user_id === id)) : '—');
+function nombreId(id) { if (perf.get(id)) return perf.get(id); const x = [...registros, ...pallets].find(y => y.user_id === id); return x ? nombreDe(x) : '—'; }
 const puedeEditarP = p => isDir || (p.user_id === me.id && dstr(new Date(p.creado)) === hoyStr());
 
-/* Resumen de pallets: {C2:{pal,uni,inc}, M:{...}} */
-function resumenP(list) {
-  const o = {}; MAQUINAS.forEach(m => o[m.id] = { pal: 0, uni: 0, inc: 0, sueltas: 0 });
-  list.forEach(p => { const x = o[p.maquina] || (o[p.maquina] = { pal: 0, uni: 0, inc: 0, sueltas: 0 }); x.uni += p.unidades; if (p.completo) x.pal++; else { x.inc++; x.sueltas += p.unidades; } });
-  return o;
-}
-const txtRes = (m, x) => x.pal + (x.pal === 1 ? ' pallet' : ' pallets') + (x.sueltas ? ' + ' + f(x.sueltas) + ' ' + m.unidad + ' sueltas' : '');
-
 /* ---------- Carga ---------- */
-async function traer(tabla, cols, orden) {
+async function traer(tabla, cols, orden, asc) {
   const out = []; let from = 0; const step = 1000;
   for (;;) {
-    const { data, error } = await sb.from(tabla).select(cols).order(orden, { ascending: false }).range(from, from + step - 1);
+    let q = sb.from(tabla).select(cols);
+    if (orden) q = q.order(orden, { ascending: !!asc });
+    const { data, error } = await q.range(from, from + step - 1);
     if (error) throw error;
     out.push(...data); if (data.length < step) break; from += step;
   }
   return out;
 }
 async function cargar(silencioso) {
-  if (!me) return;
+  if (!me || !rol) return;
   if (!silencioso) estado('Cargando…');
   try {
-    const [r, p] = await Promise.all([
-      traer('registros', 'user_id,autor_email,autor_nombre,fecha,b,c,d,rb,rc,rd,ro', 'fecha'),
-      traer('pallets', 'id,user_id,autor_email,autor_nombre,maquina,unidades,completo,fecha,creado', 'creado'),
-      traer('perfiles', 'user_id,email,nombre', 'user_id').then(ps => { perf.clear(); ps.forEach(x => perf.set(x.user_id, x.nombre)); })
+    const [r, p, o, fe, pe, ta, pf] = await Promise.all([
+      traer('registros', 'user_id,autor_email,autor_nombre,fecha,b,c,d', 'fecha'),
+      traer('pallets', 'id,user_id,autor_email,autor_nombre,maquina,unidades,completo,fecha,creado,orden_id,pedido,tipo_papel,medida', 'creado'),
+      traer('ordenes', 'id,maquina,pedido,tipo_papel,medida,iniciado,iniciado_por,terminado', 'iniciado'),
+      traer('fechas', 'id,fecha,tipo,titulo,notas', 'fecha', true),
+      traer('personal', 'id,nombre,orden,activo,email,cargo,telefono,turno,fecha_ingreso,notas', 'orden', true),
+      traer('tareas', 'id,nombre,color,orden,activo', 'orden', true),
+      traer('perfiles', 'user_id,email,nombre', 'user_id', true)
     ]);
-    registros = r.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), b: +x.b || 0, c: +x.c || 0, d: +x.d || 0, rb: +x.rb || 0, rc: +x.rc || 0, rd: +x.rd || 0, ro: +x.ro || 0 }));
+    registros = r.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), b: +x.b || 0, c: +x.c || 0, d: +x.d || 0 }));
     pallets = p.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), unidades: +x.unidades || 0 }));
-    ultimaCarga = new Date();
+    ordenes = o.map(x => ({ ...x, id: +x.id }));
+    fechas = fe.map(x => ({ ...x, id: +x.id, fecha: String(x.fecha).slice(0, 10) }));
+    personal = pe.map(x => ({ ...x, id: +x.id }));
+    tareas = ta.map(x => ({ ...x, id: +x.id }));
+    perf.clear(); pf.forEach(x => perf.set(x.user_id, x.nombre));
+    if (isDir) accesos = await traer('accesos', 'email,rol,activo,creado', 'email', true);
+    await cargarItinHoy();
     if (perf.get(me.id)) me.nombre = perf.get(me.id);
+    else await autoNombre();
     llenarFiltro(); render();
-    if (!perf.get(me.id)) pedirNombre(true);
-    estado('Actualizado ' + ultimaCarga.toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }));
+    estado('Actualizado ' + new Date().toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit' }));
   } catch (err) { console.error(err); estado('No se pudieron cargar los datos: ' + errTxt(err), 'err'); }
 }
+async function autoNombre() {
+  const yo = miPersonal();
+  const n = (yo && yo.nombre) || limpio(me.meta && me.meta.nombre);
+  if (n && n.length >= 2) {
+    const { error } = await sb.from('perfiles').upsert({ user_id: me.id, email: me.email, nombre: n, actualizado: new Date().toISOString() }, { onConflict: 'user_id' });
+    if (!error) { me.nombre = n; perf.set(me.id, n); return; }
+  }
+  setTimeout(() => { if (!perf.get(me.id) && !$('modal').classList.contains('on')) pedirNombre(true); }, 0);
+}
 function llenarFiltro() {
-  $('barra').hidden = !isDir;
-  if (!isDir) { ver = ''; return; }
+  if (!isDir) { ver = ''; $('barra').hidden = true; return; }
   const us = [...new Set([...registros, ...pallets].map(x => x.user_id).concat([...perf.keys()]).filter(Boolean))].sort((a, b) => nombreId(a).localeCompare(nombreId(b)));
   const sel = $('ver');
   sel.innerHTML = '<option value="">Todo el equipo</option>' + us.map(u => '<option value="' + esc(u) + '">' + esc(nombreId(u)) + (u === me.id ? ' (yo)' : '') + '</option>').join('');
-  sel.value = us.includes(ver) ? ver : '';
-  ver = sel.value;
+  sel.value = us.includes(ver) ? ver : ''; ver = sel.value;
 }
 $('ver').addEventListener('change', e => { ver = e.target.value; render(); });
 
 /* ---------- Navegación ---------- */
-const VIEWS = ['inicio', 'registrar', 'cajas', 'papel', 'itinerario', 'historial', 'estadisticas'];
-function show(id) {
-  ['login', 'inicio', 'registrar', 'dia', 'itinerario', 'historial', 'estadisticas'].forEach(x => $('v-' + x).classList.toggle('on', x === id));
-}
+const VIEWS = ['inicio', 'registrar', 'papel', 'asignaciones', 'historial', 'estadisticas', 'cuenta', 'equipo'];
+const SECS = ['login', 'sinacceso', ...VIEWS];
+function show(id) { SECS.forEach(x => $('v-' + x).classList.toggle('on', x === id)); }
 function route() {
-  if (!me) { show('login'); document.body.classList.add('out'); return; }
+  if (!me) { show('login'); document.body.classList.add('out'); $('barra').hidden = true; return; }
+  if (!rol) { show('sinacceso'); document.body.classList.add('out'); $('barra').hidden = true; return; }
   document.body.classList.remove('out');
-  const h = location.hash.slice(1), v = VIEWS.includes(h) ? h : 'inicio';
-  const nav = (v === 'cajas' || v === 'papel') ? 'registrar' : v;
+  let v = location.hash.slice(1);
+  if (v === 'itinerario') v = 'asignaciones';
+  if (!VIEWS.includes(v) || (v === 'equipo' && !isDir)) v = 'inicio';
+  const nav = v === 'papel' ? 'registrar' : v;
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('on', a.dataset.v === nav));
-  $('barra').hidden = !isDir || v === 'itinerario';
-  if (v === 'cajas' || v === 'papel') { modoDia = v; abrirDia(); show('dia'); }
-  else show(v);
-  scrollTo(0, 0);
+  $('barra').hidden = !isDir || !['inicio', 'registrar', 'historial', 'estadisticas'].includes(v);
+  if (v === 'papel') abrirPapel();
+  if (v === 'equipo') renderEquipo();
+  if (v === 'cuenta') renderCuenta();
+  show(v); scrollTo(0, 0);
 }
 addEventListener('hashchange', route);
 
-/* ---------- Pallets ---------- */
-async function insertarPallet(m, unidades, completo, fechaSel) {
-  const row = { user_id: me.id, autor_email: me.email, autor_nombre: me.nombre || null, maquina: m.id, unidades, completo };
-  row.fecha = fechaSel || hoyStr();
-  const { data, error } = await sb.from('pallets').insert(row).select('id,user_id,autor_email,autor_nombre,maquina,unidades,completo,fecha,creado').single();
-  if (error) throw error;
-  pallets.unshift({ ...data, fecha: String(data.fecha).slice(0, 10), unidades: +data.unidades });
-  render();
+/* =============================================================
+   PRODUCCIÓN POR MÁQUINA
+   ============================================================= */
+const ordenActiva = mid => ordenes.find(o => o.maquina === mid && !o.terminado);
+function resumenP(list) {
+  const o = {}; MAQUINAS.forEach(m => o[m.id] = { pal: 0, uni: 0, inc: 0, sueltas: 0 });
+  list.forEach(p => { const x = o[p.maquina] || (o[p.maquina] = { pal: 0, uni: 0, inc: 0, sueltas: 0 }); x.uni += p.unidades; if (p.completo) x.pal++; else { x.inc++; x.sueltas += p.unidades; } });
+  return o;
 }
+const txtRes = (m, x) => x.pal + (x.pal === 1 ? ' pallet' : ' pallets') + (x.sueltas ? ' + ' + f(x.sueltas) + ' ' + m.unidad + ' sueltas' : '');
+const txtOrden = o => 'Pedido ' + o.pedido + (o.tipo_papel ? ' · ' + o.tipo_papel : '') + (o.medida ? ' · ' + o.medida : '');
+
 function renderMaquinas() {
-  const hoy = hoyStr(), propios = pallets.filter(p => p.user_id === me.id && p.fecha === hoy);
-  const res = resumenP(propios);
+  const hoy = hoyStr();
   $('maqs').innerHTML = MAQUINAS.map(m => {
-    const x = res[m.id];
-    return '<div class="maq ' + m.cls + '"><h4>' + esc(m.nombre) + '</h4><p class="sub">Pallet completo = ' + m.capacidad + ' ' + m.unidad + '</p>' +
-      '<p class="cnt">Tus registros de hoy<b class="num">' + f(x.uni) + ' ' + m.unidad + '</b>' + esc(txtRes(m, x)) + '</p>' +
+    const o = ordenActiva(m.id);
+    const deOrden = o ? pallets.filter(p => p.orden_id === o.id) : [];
+    const rO = resumenP(deOrden)[m.id], rH = resumenP(pallets.filter(p => p.user_id === me.id && p.fecha === hoy))[m.id];
+    const cab = '<h4>' + esc(m.nombre) + '</h4><p class="sub">Pallet completo = ' + m.capacidad + ' ' + m.unidad + '</p>';
+    if (!o) return '<div class="maq ' + m.cls + '">' + cab + '<p class="cnt">Sin pedido en curso.<br><span class="mut">Antes de producir, indica el pedido y el papel.</span></p>' +
+      '<button class="btn plus" type="button" data-ini="' + m.id + '">Iniciar producción</button></div>';
+    return '<div class="maq ' + m.cls + '">' + cab +
+      '<div class="ord"><b>' + esc(txtOrden(o)) + '</b><small>Iniciado ' + esc(fecha(dstr(new Date(o.iniciado)))) + ' ' + esc(hora(o.iniciado)) + (o.iniciado_por ? ' · ' + esc(quien(o.iniciado_por)) : '') + '</small><small>' + (isDir ? 'Total del pedido: ' : 'Tus pallets en este pedido: ') + '<b class="num">' + f(rO.uni) + ' ' + m.unidad + '</b> (' + esc(txtRes(m, rO)) + ')</small></div>' +
+      '<p class="cnt">Tus registros de hoy<b class="num">' + f(rH.uni) + ' ' + m.unidad + '</b>' + esc(txtRes(m, rH)) + '</p>' +
       '<button class="btn plus" type="button" data-plus="' + m.id + '">+1 pallet completo</button>' +
-      '<button class="btn s" type="button" data-inc="' + m.id + '">Pallet incompleto u otra fecha…</button></div>';
+      '<button class="btn s" type="button" data-inc="' + m.id + '">Pallet incompleto u otra fecha…</button>' +
+      '<div class="acc tight"><button class="btn s" type="button" data-ini="' + m.id + '">Cambiar pedido</button><button class="btn s" type="button" data-fin="' + m.id + '">Terminar pedido</button></div></div>';
   }).join('');
 }
 $('maqs').addEventListener('click', async e => {
-  const bp = e.target.closest('[data-plus]'), bi = e.target.closest('[data-inc]');
+  const bp = e.target.closest('[data-plus]'), bi = e.target.closest('[data-inc]'), bo = e.target.closest('[data-ini]'), bf = e.target.closest('[data-fin]');
   if (bp) {
     const m = maq(bp.dataset.plus); bp.disabled = true;
     try { await insertarPallet(m, m.capacidad, true); toast('✓ Pallet ' + m.nombre + ' registrado (' + m.capacidad + ' ' + m.unidad + ')'); }
@@ -162,15 +248,60 @@ $('maqs').addEventListener('click', async e => {
     finally { setTimeout(() => { const b = document.querySelector('[data-plus="' + m.id + '"]'); if (b) b.disabled = false; }, 1200); }
   }
   if (bi) formIncompleto(maq(bi.dataset.inc));
+  if (bo) formOrden(maq(bo.dataset.ini));
+  if (bf) terminarOrden(maq(bf.dataset.fin));
 });
+async function insertarPallet(m, unidades, completo, fechaSel) {
+  const o = ordenActiva(m.id);
+  const row = { user_id: me.id, autor_email: me.email, autor_nombre: me.nombre || null, maquina: m.id, unidades, completo, fecha: fechaSel || hoyStr(),
+    orden_id: o ? o.id : null, pedido: o ? o.pedido : null, tipo_papel: o ? o.tipo_papel : null, medida: o ? o.medida : null };
+  const { data, error } = await sb.from('pallets').insert(row).select('id,user_id,autor_email,autor_nombre,maquina,unidades,completo,fecha,creado,orden_id,pedido,tipo_papel,medida').single();
+  if (error) throw error;
+  pallets.unshift({ ...data, fecha: String(data.fecha).slice(0, 10), unidades: +data.unidades });
+  render();
+}
+function sugerencias(mid, campo) { return [...new Set(ordenes.filter(o => o.maquina === mid && o[campo]).map(o => o[campo]))].slice(0, 30); }
+function formOrden(m) {
+  const o = ordenActiva(m.id);
+  const dl = (id, vals) => '<datalist id="' + id + '">' + vals.map(v => '<option value="' + esc(v) + '">').join('') + '</datalist>';
+  abrirModal('<h3>' + (o ? 'Cambiar pedido · ' : 'Iniciar producción · ') + esc(m.nombre) + '</h3>' + (o ? '<p class="mut">El pedido ' + esc(o.pedido) + ' quedará terminado.</p>' : '') + '<form id="ford" class="stackf">' +
+    '<label for="o-ped">Código del pedido</label><input type="text" id="o-ped" maxlength="40" required autocomplete="off">' +
+    '<label for="o-pap">Tipo de papel</label><input type="text" id="o-pap" maxlength="60" list="dl-pap" autocomplete="off">' + dl('dl-pap', sugerencias(m.id, 'tipo_papel')) +
+    '<label for="o-med">Medida</label><input type="text" id="o-med" maxlength="40" list="dl-med" placeholder="Ej.: 1200 mm" autocomplete="off">' + dl('dl-med', sugerencias(m.id, 'medida')) +
+    '<div class="acc"><button class="btn" type="submit">' + (o ? 'Cambiar pedido' : 'Iniciar') + '</button><button class="btn s" type="button" id="o-x">Cancelar</button></div></form>');
+  $('o-ped').focus(); $('o-x').onclick = cerrarModal;
+  $('ford').onsubmit = async ev => {
+    ev.preventDefault();
+    const ped = limpio($('o-ped').value);
+    if (!ped) { toast('Escribe el código del pedido'); return; }
+    try {
+      if (o) { const { error } = await sb.from('ordenes').update({ terminado: new Date().toISOString() }).eq('id', o.id); if (error) throw error; o.terminado = new Date().toISOString(); }
+      const row = { maquina: m.id, pedido: ped, tipo_papel: limpio($('o-pap').value) || null, medida: limpio($('o-med').value) || null, iniciado_por: me.email };
+      const { data, error } = await sb.from('ordenes').insert(row).select('id,maquina,pedido,tipo_papel,medida,iniciado,iniciado_por,terminado').single();
+      if (error) throw error;
+      ordenes.unshift({ ...data, id: +data.id }); cerrarModal(); render(); toast('✓ Pedido ' + ped + ' iniciado en ' + m.nombre);
+    } catch (err) {
+      console.error(err);
+      toast(/duplicate|unique/i.test(errTxt(err)) ? 'Otra persona acaba de iniciar un pedido en esta máquina. Actualiza e intenta de nuevo.' : 'No se pudo guardar: ' + errTxt(err), 8000);
+      cargar(true);
+    }
+  };
+}
+async function terminarOrden(m) {
+  const o = ordenActiva(m.id); if (!o) return;
+  if (!await confirmar('¿Terminar el pedido ' + o.pedido + ' en ' + m.nombre + '?', 'Terminar')) return;
+  const { error } = await sb.from('ordenes').update({ terminado: new Date().toISOString() }).eq('id', o.id);
+  if (error) { toast('No se pudo terminar: ' + errTxt(error), 8000); return; }
+  o.terminado = new Date().toISOString(); render(); toast('✓ Pedido terminado');
+}
 function formIncompleto(m) {
-  abrirModal('<h3>' + esc(m.nombre) + '</h3><form id="finc">' +
+  const o = ordenActiva(m.id);
+  abrirModal('<h3>' + esc(m.nombre) + '</h3>' + (o ? '<p class="mut">' + esc(txtOrden(o)) + '</p>' : '') + '<form id="finc">' +
     '<div class="row"><label for="i-u">Cantidad de ' + m.unidad + '<small>Pallet completo = ' + m.capacidad + '</small></label><input type="number" id="i-u" min="1" step="1" inputmode="numeric" required></div>' +
     '<div class="row"><label for="i-f">Fecha</label><input type="date" id="i-f" required></div>' +
     '<p class="mut">Si pones ' + m.capacidad + ' o más, se guarda como pallet completo.</p>' +
     '<div class="acc"><button class="btn" type="submit">Guardar</button><button class="btn s" type="button" id="i-x">Cancelar</button></div></form>');
-  $('i-f').value = hoyStr(); $('i-f').max = hoyStr(); $('i-u').focus();
-  $('i-x').onclick = cerrarModal;
+  $('i-f').value = hoyStr(); $('i-f').max = hoyStr(); $('i-u').focus(); $('i-x').onclick = cerrarModal;
   $('finc').onsubmit = async ev => {
     ev.preventDefault();
     const u = Math.floor(num($('i-u').value)), fe = $('i-f').value;
@@ -186,7 +317,7 @@ function listaPallets(list, conFecha) {
     const m = maq(p.maquina);
     return '<li><span class="tag ' + esc(p.maquina) + '">' + esc(m.nombre) + '</span>' +
       '<span class="t"><b class="num">' + f(p.unidades) + ' ' + esc(m.unidad) + '</b>' + (p.completo ? '' : ' <span class="tag inc">incompleto</span>') +
-      '<small>' + (conFecha ? esc(fecha(p.fecha)) + ' · ' : '') + esc(hora(p.creado)) + ' · ' + esc(nombreDe(p)) + '</small></span>' +
+      '<small>' + (conFecha ? esc(fecha(p.fecha)) + ' · ' : '') + esc(hora(p.creado)) + ' · ' + esc(nombreDe(p)) + (p.pedido ? ' · Pedido ' + esc(p.pedido) : '') + '</small></span>' +
       (puedeEditarP(p) ? '<button class="del" type="button" data-del="' + esc(p.id) + '">Borrar</button>' : '') + '</li>';
   }).join('') + '</ul>';
 }
@@ -200,32 +331,26 @@ async function borrarPallet(id) {
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (b) borrarPallet(b.dataset.del); });
 
-/* ---------- Registro diario (cajas / papel) ---------- */
+/* ---------- Papel recuperado (cajas B/C/D) ---------- */
 const propio = fe => registros.find(r => r.user_id === me.id && r.fecha === fe);
-function leer() { const r = {}; FIELDS.forEach(k => r[k] = num($('f-' + k).value)); ['b', 'c', 'd'].forEach(k => r[k] = Math.floor(r[k])); return r; }
-function calc() { const r = leer(); $('f-prod').textContent = f(prod(r)); $('f-rec').textContent = f(rec(r)); }
-function llenar(r) { FIELDS.forEach(k => $('f-' + k).value = r ? (r[k] || 0) : 0); calc(); }
-function abrirDia() {
-  $('g-cajas').hidden = modoDia !== 'cajas'; $('g-papel').hidden = modoDia !== 'papel';
-  $('f-tit').textContent = modoDia === 'cajas' ? 'Cajas B / C / D' : 'Papel recuperado';
-  if (!$('f-fecha').value) $('f-fecha').value = hoyStr();
-  onFecha();
-}
+function leer() { return { b: Math.floor(num($('f-b').value)), c: Math.floor(num($('f-c').value)), d: Math.floor(num($('f-d').value)) }; }
+function calc() { $('f-m2').textContent = f(m2(leer())); }
+function abrirPapel() { if (!$('f-fecha').value) $('f-fecha').value = hoyStr(); onFecha(); }
 function onFecha() {
   const d = $('f-fecha').value, r = propio(d);
-  llenar(r);
+  ['b', 'c', 'd'].forEach(k => $('f-' + k).value = r ? r[k] : 0); calc();
   $('aviso').style.display = r ? 'block' : 'none';
   if (r) $('aviso').textContent = 'Ya tienes datos para ' + fecha(d) + '. Al guardar se actualizan, no se duplican.';
   $('guardar').textContent = r ? 'Guardar cambios' : 'Guardar';
 }
-FIELDS.forEach(k => { $('f-' + k).addEventListener('input', calc); $('f-' + k).addEventListener('focus', e => e.target.select()); });
+['b', 'c', 'd'].forEach(k => { $('f-' + k).addEventListener('input', calc); $('f-' + k).addEventListener('focus', e => e.target.select()); });
 $('f-fecha').addEventListener('change', onFecha);
 $('frm').addEventListener('submit', async e => {
   e.preventDefault();
   const d = $('f-fecha').value;
   if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) { toast('Elige una fecha'); return; }
   const r = leer(), existia = !!propio(d);
-  const row = { user_id: me.id, autor_email: me.email, autor_nombre: me.nombre || null, fecha: d, ...r, produccion_m2: prod(r), recuperado_m2: rec(r), actualizado: new Date().toISOString() };
+  const row = { user_id: me.id, autor_email: me.email, autor_nombre: me.nombre || null, fecha: d, ...r, rb: 0, rc: 0, rd: 0, ro: 0, produccion_m2: m2(r), recuperado_m2: m2(r), actualizado: new Date().toISOString() };
   const b = $('guardar'); b.disabled = true;
   try {
     const { error } = await sb.from('registros').upsert(row, { onConflict: 'user_id,fecha' });
@@ -239,28 +364,29 @@ $('frm').addEventListener('submit', async e => {
 /* ---------- Agregados por día ---------- */
 function porDia() {
   const g = new Map();
-  const get = fe => { if (!g.has(fe)) g.set(fe, { fecha: fe, prod: 0, rec: 0, b: 0, c: 0, d: 0, p: resumenP([]) }); return g.get(fe); };
-  visR().forEach(r => { const o = get(r.fecha); o.prod += prod(r); o.rec += rec(r); o.b += r.b; o.c += r.c; o.d += r.d; });
+  const get = fe => { if (!g.has(fe)) g.set(fe, { fecha: fe, rec: 0, b: 0, c: 0, d: 0, p: resumenP([]) }); return g.get(fe); };
+  visR().forEach(r => { const o = get(r.fecha); o.rec += m2(r); o.b += r.b; o.c += r.c; o.d += r.d; });
   const byF = new Map(); visP().forEach(p => { if (!byF.has(p.fecha)) byF.set(p.fecha, []); byF.get(p.fecha).push(p); });
   byF.forEach((list, fe) => { get(fe).p = resumenP(list); });
   return [...g.values()].sort((a, b) => a.fecha < b.fecha ? 1 : -1);
 }
 
-/* ---------- Render ---------- */
+/* =============================================================
+   RENDER GENERAL
+   ============================================================= */
 function render() {
-  if (!me) return;
+  if (!me || !rol) return;
   const hoy = hoyStr();
-  $('yo').innerHTML = '<button type="button" class="lnk" id="mi-nombre" title="Cambiar mi nombre">' + esc(me.nombre || quien(me.email)) + '</button>' + (isDir ? ' <b>Director</b>' : '');
+  $('yo').innerHTML = esc(me.nombre || quien(me.email)) + (rol !== 'trabajador' ? ' <b>' + ROLES[rol] + '</b>' : '');
   const quienVe = isDir ? (ver ? nombreId(ver) : 'todo el equipo') : '';
-  $('hoy-t').textContent = 'Hoy, ' + fecha(hoy) + (isDir ? ' · ' + quienVe : '');
+  $('hoy-t').textContent = 'Producción de hoy' + (isDir ? ' · ' + quienVe : '');
 
   /* Inicio */
-  const pHoy = resumenP(visP().filter(p => p.fecha === hoy));
-  const rHoy = visR().filter(r => r.fecha === hoy);
-  const prodHoy = rHoy.reduce((s, r) => s + prod(r), 0), recHoy = rHoy.reduce((s, r) => s + rec(r), 0);
-  $('hoy-kp').innerHTML = MAQUINAS.map(m => '<div class="k' + (m.cls ? ' g' : '') + '"><small>' + esc(m.nombre) + '</small><b class="num">' + f(pHoy[m.id].uni) + '</b><i>' + m.unidad + ' · ' + esc(txtRes(m, pHoy[m.id])) + '</i></div>').join('') +
-    '<div class="k a"><small>Cajas B / C / D</small><b class="num">' + (rHoy.length ? f(prodHoy) : '—') + '</b><i>m² producidos</i></div>' +
-    '<div class="k r"><small>Papel recuperado</small><b class="num">' + (rHoy.length ? f(recHoy) : '—') + '</b><i>m²</i></div>';
+  renderMiAsig();
+  const pHoy = resumenP(visP().filter(p => p.fecha === hoy)), rHoy = visR().filter(r => r.fecha === hoy);
+  $('hoy-kp').innerHTML = MAQUINAS.map(m => { const o = ordenActiva(m.id); return '<div class="k' + (m.cls ? ' g' : '') + '"><small>' + esc(m.nombre) + '</small><b class="num">' + f(pHoy[m.id].uni) + '</b><i>' + m.unidad + ' · ' + esc(txtRes(m, pHoy[m.id])) + (o ? '<br>' + esc(txtOrden(o)) : '') + '</i></div>'; }).join('') +
+    '<div class="k a"><small>Papel recuperado</small><b class="num">' + (rHoy.length ? f(rHoy.reduce((s, r) => s + m2(r), 0)) : '—') + '</b><i>m² · ' + f(rHoy.reduce((s, r) => s + r.b + r.c + r.d, 0)) + ' cajas</i></div>';
+  $('prox').innerHTML = proximasHtml();
   $('ult').innerHTML = listaPallets(visP().slice(0, 8), true);
 
   /* Registrar */
@@ -269,17 +395,266 @@ function render() {
   $('hoy-lista-t').textContent = isDir ? 'Pallets anotados hoy (' + quienVe + ')' : 'Tus pallets de hoy';
   $('hoy-lista').innerHTML = listaPallets(hoyL, false) + (isDir ? '' : '<p class="mut">Puedes borrar lo que anotaste hoy. Después, solo el director puede corregir.</p>');
 
-  renderHist(); renderStats(); renderGraf();
+  renderHist(); renderStats(); renderGraf(); renderItin(); renderCal();
+  if ($('v-equipo').classList.contains('on')) renderEquipo();
+  if ($('v-cuenta').classList.contains('on')) renderCuenta();
 }
 
-/* ---------- Historial ---------- */
+/* ---------- Tu asignación de hoy ---------- */
+async function cargarItinHoy() {
+  const { data, error } = await sb.from('itinerario').select('personal_id,bloque,tarea_id,texto').eq('fecha', hoyStr());
+  if (error) throw error;
+  itinHoy = new Map(data.map(x => [(+x.personal_id) + '|' + (+x.bloque), { tid: x.tarea_id != null ? +x.tarea_id : null, texto: x.texto || null }]));
+}
+function miPersonal() {
+  if (!me) return null;
+  const porMail = personal.find(p => p.email && p.email.toLowerCase() === me.email);
+  if (porMail) return porMail;
+  const n = normTxt(me.nombre); return n ? personal.find(p => normTxt(p.nombre) === n) : null;
+}
+function bloqueAhora(fe) { if (fe !== hoyStr()) return -1; const d = new Date(), m = d.getHours() * 60 + d.getMinutes(); return BLOQUES.findIndex(b => m >= b.desde && m < b.hasta); }
+const tarea = id => tareas.find(t => t.id === id);
+const esAlm = t => !!t && normTxt(t.nombre) === 'almuerzo';
+function celInfo(v) { if (!v) return null; const t = v.tid != null ? tarea(v.tid) : null; if (t) return { nombre: t.nombre, color: t.color, alm: esAlm(t) }; if (v.texto) return { nombre: v.texto, color: '#ffffff', libre: true }; return null; }
+function avisoDia(fe) {
+  const fer = feriadoDe(fe), ev = fechas.filter(x => x.fecha === fe);
+  const items = [...(fer ? ['<b>Feriado:</b> ' + esc(fer.nombre) + (fer.irrenunciable ? ' (irrenunciable)' : '')] : []), ...ev.map(x => '<b>' + esc(x.tipo) + ':</b> ' + esc(x.titulo))];
+  return items.length ? '<div class="aviso-dia' + (fer || ev.some(x => x.tipo === 'Feriado') ? ' fer' : '') + '">' + items.join('<br>') + '</div>' : '';
+}
+function renderMiAsig() {
+  const yo = miPersonal(), hoy = hoyStr(), ahora = bloqueAhora(hoy), av = avisoDia(hoy);
+  if (!yo) { $('mi-asig').innerHTML = av; return; }
+  const celdas = BLOQUES.map((b, i) => ({ b, i, c: celInfo(itinHoy.get(yo.id + '|' + i)) }));
+  const actual = celdas[ahora] && celdas[ahora].c;
+  $('mi-asig').innerHTML = av + '<div class="mio"><small class="mut">Tu asignación de hoy · ' + esc(fechaLarga(hoy)) + '</small>' +
+    '<h3 class="ahora">' + (actual ? esc(actual.nombre) : (celdas.some(x => x.c) ? 'Sin asignación en este horario' : 'Aún no tienes asignación para hoy')) + '</h3>' +
+    '<div class="bl">' + celdas.map(x => '<div' + (x.i === ahora ? ' class="on"' : '') + '><small>' + x.b.lab + (x.i === ahora ? ' · ahora' : '') + '</small>' + (x.c ? esc(x.c.nombre) : '—') + '</div>').join('') + '</div></div>';
+}
+
+/* ---------- Próximas fechas ---------- */
+function eventosRango(desde, hasta) {
+  const ys = new Set([+desde.slice(0, 4), +hasta.slice(0, 4)]);
+  const fer = [...ys].flatMap(y => feriadosCL(y)).filter(x => x.fecha >= desde && x.fecha <= hasta).map(x => ({ fecha: x.fecha, tipo: 'Feriado', titulo: x.nombre + (x.irrenunciable ? ' (irrenunciable)' : ''), auto: true }));
+  const ev = fechas.filter(x => x.fecha >= desde && x.fecha <= hasta);
+  return [...fer, ...ev].sort((a, b) => a.fecha < b.fecha ? -1 : a.fecha > b.fecha ? 1 : 0);
+}
+const colTipo = t => (TIPOS_FECHA.find(x => x.id === t) || TIPOS_FECHA[TIPOS_FECHA.length - 1]).col;
+function listaEventos(list, editable) {
+  if (!list.length) return '<p class="vacio">Sin fechas.</p>';
+  return '<ul class="items">' + list.map(x => '<li><span class="dot" style="background:' + colTipo(x.tipo) + '"></span><span class="t"><b>' + esc(x.titulo) + '</b><small>' + esc(fechaLarga(x.fecha)) + ' · ' + esc(x.tipo) + (x.auto ? ' (automático)' : '') + (x.notas ? ' · ' + esc(x.notas) : '') + '</small></span>' +
+    (editable && !x.auto ? '<button class="del" type="button" data-fdel="' + x.id + '">Borrar</button>' : '') + '</li>').join('') + '</ul>';
+}
+function proximasHtml() {
+  const hoy = hoyStr(), d = pd(hoy); d.setDate(d.getDate() + 45);
+  const list = eventosRango(hoy, dstr(d)).slice(0, 4);
+  return list.length ? '<h3>Próximas fechas</h3>' + listaEventos(list, false) : '';
+}
+
+/* =============================================================
+   ASIGNACIONES (planilla diaria)
+   ============================================================= */
+document.querySelectorAll('#a-tabs .tab').forEach(t => t.addEventListener('click', () => {
+  document.querySelectorAll('#a-tabs .tab').forEach(x => x.classList.toggle('on', x === t));
+  $('a-dia').hidden = t.dataset.a !== 'dia'; $('a-cal').hidden = t.dataset.a !== 'cal';
+}));
+async function cargarItin() {
+  if (!me || !rol) return;
+  try {
+    const f0 = itFecha;
+    const { data, error } = await sb.from('itinerario').select('personal_id,bloque,tarea_id,texto').eq('fecha', f0);
+    if (error) throw error;
+    if (f0 !== itFecha) return;
+    itin = new Map(data.filter(x => x.tarea_id != null || x.texto).map(x => [(+x.personal_id) + '|' + (+x.bloque), { tid: x.tarea_id != null ? +x.tarea_id : null, texto: x.texto || null }]));
+    if (f0 === hoyStr()) { itinHoy = new Map(itin); renderMiAsig(); }
+    renderItin();
+  } catch (err) { console.error(err); $('it-grid').innerHTML = '<p class="err">No se pudo cargar la asignación: ' + esc(errTxt(err)) + '</p>'; }
+}
+function celHtml(pid, b) {
+  const c = celInfo(itin.get(pid + '|' + b));
+  const cls = !c ? 'cel vac' : c.alm ? 'cel alm' : c.libre ? 'cel libre' : 'cel';
+  const st = c && !c.alm && !c.libre ? ' style="' + estiloC(c.color) + '"' : '';
+  const txt = c ? esc(c.nombre) : (canItin ? '+' : '');
+  return canItin ? '<button type="button" class="' + cls + '"' + st + ' data-cel="' + pid + '|' + b + '" aria-label="' + esc(BLOQUES[b].lab) + '">' + txt + '</button>' : '<div class="' + cls + '"' + st + '>' + txt + '</div>';
+}
+function renderItin() {
+  if (!me || !rol) return;
+  $('it-fecha').value = itFecha;
+  $('it-tools').hidden = !canItin; $('it-equipo').hidden = !isDir;
+  $('it-aviso').innerHTML = avisoDia(itFecha);
+  const conDatos = new Set([...itin.keys()].map(k => +k.split('|')[0]));
+  const filas = personal.filter(p => p.activo || conDatos.has(p.id)), ahora = bloqueAhora(itFecha), yo = miPersonal();
+  $('it-ayuda').textContent = canItin ? 'Toca una celda para elegir la asignación o escribir una nueva.' : (itin.size ? '' : 'Todavía no hay asignaciones para este día.');
+  if (!filas.length) { $('it-grid').innerHTML = '<p class="vacio">No hay personal cargado.</p>'; return; }
+  $('it-grid').innerHTML = '<table class="it"><thead><tr><th class="n">Personal</th>' + BLOQUES.map((b, i) => '<th' + (i === ahora ? ' class="now"' : '') + '>' + b.lab + '</th>').join('') + '</tr></thead><tbody>' +
+    filas.map(p => '<tr' + (yo && yo.id === p.id ? ' class="yo"' : '') + '><td class="n">' + esc(p.nombre) + '</td>' + BLOQUES.map((b, i) => '<td' + (i === ahora ? ' class="now"' : '') + '>' + celHtml(p.id, i) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
+}
+$('it-grid').addEventListener('click', e => { const c = e.target.closest('[data-cel]'); if (c && canItin) editarCelda(c.dataset.cel); });
+function editarCelda(key) {
+  const [pid, b] = key.split('|').map(Number), p = personal.find(x => x.id === pid), actual = itin.get(key) || {};
+  abrirModal('<h3>' + esc(p.nombre) + '</h3><p class="mut">' + esc(fecha(itFecha)) + ' · ' + BLOQUES[b].lab + '</p><div class="chips">' +
+    tareas.filter(t => t.activo).map(t => '<button type="button" class="chip' + (t.id === actual.tid ? ' sel' : '') + '" data-t="' + t.id + '" style="' + estiloC(t.color) + (esAlm(t) || normTxt(t.color) === '#ffffff' ? ';border-color:var(--line)' : '') + '">' + esc(t.nombre) + '</button>').join('') +
+    '<button type="button" class="chip" data-t="" style="border-color:var(--line);background:var(--bg);color:var(--ink)">Vacío</button></div>' +
+    '<form id="c-libre" class="stackf"><label for="c-txt">O escribe otra asignación</label><input type="text" id="c-txt" maxlength="60" placeholder="Ej.: Ordenar bodega 2" value="' + esc(actual.texto || '') + '">' +
+    '<label class="chk"><input type="checkbox" id="c-guardar"> Guardar en la lista de asignaciones para usarla otros días o con otras personas</label>' +
+    '<button class="btn" type="submit">Usar esta asignación</button></form>' +
+    '<label class="chk"><input type="checkbox" id="c-fila"> Aplicar a todo el día de esta persona (sin tocar el almuerzo)</label>' +
+    '<div class="acc"><button class="btn s" type="button" id="c-x">Cancelar</button></div>');
+  $('c-x').onclick = cerrarModal;
+  const bloquesDe = () => $('c-fila').checked ? BLOQUES.map((_, i) => i).filter(i => i === b || !(celInfo(itin.get(pid + '|' + i)) || {}).alm) : [b];
+  const aplicar = async (val) => {
+    const bls = bloquesDe(); cerrarModal();
+    try { await guardarCeldas(bls.map(i => ({ pid, b: i, ...val }))); toast('✓ Asignación actualizada'); }
+    catch (err) { console.error(err); toast('No se pudo guardar: ' + errTxt(err), 8000); }
+  };
+  $('m-box').querySelectorAll('[data-t]').forEach(btn => btn.onclick = () => aplicar(btn.dataset.t ? { tid: Number(btn.dataset.t), texto: null } : { tid: null, texto: null }));
+  $('c-libre').onsubmit = async ev => {
+    ev.preventDefault();
+    const txt = limpio($('c-txt').value);
+    if (txt.length < 2) { toast('Escribe la asignación'); return; }
+    const ex = tareas.find(t => normTxt(t.nombre) === normTxt(txt));
+    if (ex) { if (!ex.activo) await sb.from('tareas').update({ activo: true }).eq('id', ex.id); ex.activo = true; return aplicar({ tid: ex.id, texto: null }); }
+    if ($('c-guardar').checked) {
+      const orden = Math.max(0, ...tareas.map(x => x.orden || 0)) + 1;
+      const { data, error } = await sb.from('tareas').insert({ nombre: txt, color: '#e3e3e3', orden }).select('id,nombre,color,orden,activo').single();
+      if (error) { toast('No se pudo guardar en la lista: ' + errTxt(error), 8000); return; }
+      tareas.push({ ...data, id: +data.id }); return aplicar({ tid: +data.id, texto: null });
+    }
+    aplicar({ tid: null, texto: txt });
+  };
+}
+async function guardarCeldas(cs) {
+  const up = cs.filter(c => c.tid || c.texto).map(c => ({ fecha: itFecha, personal_id: c.pid, bloque: c.b, tarea_id: c.tid || null, texto: c.tid ? null : c.texto, actualizado: new Date().toISOString() }));
+  if (up.length) { const { error } = await sb.from('itinerario').upsert(up, { onConflict: 'fecha,personal_id,bloque' }); if (error) throw error; }
+  for (const c of cs.filter(c => !c.tid && !c.texto)) { const { error } = await sb.from('itinerario').delete().eq('fecha', itFecha).eq('personal_id', c.pid).eq('bloque', c.b); if (error) throw error; }
+  cs.forEach(c => { const k = c.pid + '|' + c.b; if (c.tid || c.texto) itin.set(k, { tid: c.tid || null, texto: c.tid ? null : c.texto }); else itin.delete(k); });
+  if (itFecha === hoyStr()) { itinHoy = new Map(itin); renderMiAsig(); }
+  renderItin();
+}
+function irDia(fe) { itFecha = fe; itin = new Map(); renderItin(); cargarItin(); }
+function moverDia(n) { const d = pd(itFecha); d.setDate(d.getDate() + n); irDia(dstr(d)); }
+$('it-prev').addEventListener('click', () => moverDia(-1));
+$('it-next').addEventListener('click', () => moverDia(1));
+$('it-hoy').addEventListener('click', () => irDia(hoyStr()));
+$('it-fecha').addEventListener('change', e => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) irDia(e.target.value); });
+$('it-copiar').addEventListener('click', async () => {
+  try {
+    const { data: prev, error } = await sb.from('itinerario').select('fecha').lt('fecha', itFecha).order('fecha', { ascending: false }).limit(1);
+    if (error) throw error;
+    if (!prev.length) { toast('No hay un día anterior con asignaciones'); return; }
+    const pf = String(prev[0].fecha).slice(0, 10);
+    if (!await confirmar('¿Copiar las asignaciones del ' + fecha(pf) + ' al ' + fecha(itFecha) + '?' + (itin.size ? ' Se reemplaza lo que ya hay en este día.' : ''), 'Copiar')) return;
+    const { data, error: e2 } = await sb.from('itinerario').select('personal_id,bloque,tarea_id,texto').eq('fecha', pf);
+    if (e2) throw e2;
+    const rows = data.filter(x => x.tarea_id != null || x.texto).map(x => ({ fecha: itFecha, personal_id: +x.personal_id, bloque: +x.bloque, tarea_id: x.tarea_id != null ? +x.tarea_id : null, texto: x.texto || null }));
+    const { error: e3 } = await sb.from('itinerario').delete().eq('fecha', itFecha); if (e3) throw e3;
+    if (rows.length) { const { error: e4 } = await sb.from('itinerario').insert(rows); if (e4) throw e4; }
+    itin = new Map(rows.map(x => [x.personal_id + '|' + x.bloque, { tid: x.tarea_id, texto: x.texto }]));
+    if (itFecha === hoyStr()) { itinHoy = new Map(itin); renderMiAsig(); }
+    renderItin(); toast('✓ Asignaciones copiadas');
+  } catch (err) { console.error(err); toast('No se pudo copiar: ' + errTxt(err), 8000); }
+});
+
+/* Lista de asignaciones (catálogo) */
+$('it-lista').addEventListener('click', gestionarLista);
+function gestionarLista() {
+  const list = tareas.filter(x => x.activo);
+  abrirModal('<h3>Lista de asignaciones</h3><p class="mut">Cambia nombres o colores, quita asignaciones o agrega nuevas.</p><div id="g-list">' +
+    list.map(x => '<div class="mrow" data-id="' + x.id + '"><input type="text" value="' + esc(x.nombre) + '" maxlength="60" aria-label="Nombre"><input type="color" value="' + colorOk(x.color) + '" aria-label="Color"><button class="del" type="button" data-quitar="' + x.id + '">Quitar</button></div>').join('') +
+    '</div><div class="mrow"><input type="text" id="g-nuevo" maxlength="60" placeholder="Nueva asignación"><input type="color" id="g-col" value="#86aee6" aria-label="Color"><button class="btn" type="button" id="g-add" style="min-height:44px;padding:8px 14px">Agregar</button></div>' +
+    '<div class="acc"><button class="btn" type="button" id="g-ok">Guardar cambios</button><button class="btn s" type="button" id="g-x">Cerrar</button></div>');
+  $('g-x').onclick = cerrarModal;
+  $('g-add').onclick = async () => {
+    const n = limpio($('g-nuevo').value);
+    if (n.length < 2) { toast('Escribe un nombre'); return; }
+    const ex = tareas.find(x => normTxt(x.nombre) === normTxt(n)), orden = Math.max(0, ...tareas.map(x => x.orden || 0)) + 1;
+    const { error } = ex ? await sb.from('tareas').update({ activo: true, color: $('g-col').value }).eq('id', ex.id) : await sb.from('tareas').insert({ nombre: n, color: $('g-col').value, orden });
+    if (error) { toast('No se pudo agregar: ' + errTxt(error), 8000); return; }
+    await recargarTareas(); gestionarLista(); toast('✓ Agregada');
+  };
+  $('m-box').querySelectorAll('[data-quitar]').forEach(b => b.onclick = async () => {
+    const x = tareas.find(y => y.id === Number(b.dataset.quitar));
+    if (await confirmar('¿Quitar "' + x.nombre + '" de la lista? Los días anteriores no cambian.', 'Quitar')) {
+      const { error } = await sb.from('tareas').update({ activo: false }).eq('id', x.id);
+      if (error) { toast('No se pudo quitar: ' + errTxt(error), 8000); return; }
+      await recargarTareas();
+    }
+    gestionarLista();
+  });
+  $('g-ok').onclick = async () => {
+    const cambios = [...$('g-list').querySelectorAll('.mrow')].map(r => { const x = tareas.find(y => y.id === Number(r.dataset.id)), ins = r.querySelectorAll('input'); return { x, nombre: limpio(ins[0].value), color: ins[1].value }; })
+      .filter(c => c.x && c.nombre.length >= 2 && (c.nombre !== c.x.nombre || c.color.toLowerCase() !== colorOk(c.x.color).toLowerCase()));
+    try {
+      for (const c of cambios) { const { error } = await sb.from('tareas').update({ nombre: c.nombre, color: c.color }).eq('id', c.x.id); if (error) throw error; }
+      await recargarTareas(); cerrarModal(); toast(cambios.length ? '✓ Cambios guardados' : 'Sin cambios');
+    } catch (err) { toast('No se pudo guardar: ' + errTxt(err), 8000); }
+  };
+}
+async function recargarTareas() { tareas = (await traer('tareas', 'id,nombre,color,orden,activo', 'orden', true)).map(x => ({ ...x, id: +x.id })); renderItin(); renderMiAsig(); }
+
+/* ---------- Calendario ---------- */
+function renderCal() {
+  if (!me || !rol) return;
+  const [y, m] = calMes.split('-').map(Number);
+  $('cal-mes').textContent = mesNom(calMes);
+  const primero = new Date(y, m - 1, 1), dias = new Date(y, m, 0).getDate(), off = (primero.getDay() + 6) % 7, hoy = hoyStr();
+  const ini = calMes + '-01', fin = calMes + '-' + pad(dias), evs = eventosRango(ini, fin);
+  let h = ['L', 'M', 'M', 'J', 'V', 'S', 'D'].map(d => '<div class="cw">' + d + '</div>').join('') + '<div class="cd vacio-d"></div>'.repeat(off);
+  for (let d = 1; d <= dias; d++) {
+    const fe = calMes + '-' + pad(d), es = evs.filter(x => x.fecha === fe), fer = es.some(x => x.tipo === 'Feriado'), dom = (off + d - 1) % 7 === 6;
+    h += '<button type="button" class="cd' + (fer ? ' fer' : '') + (dom ? ' dom' : '') + (fe === hoy ? ' hoy' : '') + '" data-dia="' + fe + '" aria-label="' + esc(fechaLarga(fe)) + '"><span>' + d + '</span><i>' + es.slice(0, 3).map(x => '<em style="background:' + colTipo(x.tipo) + '"></em>').join('') + '</i></button>';
+  }
+  $('cal-grid').innerHTML = h;
+  $('cal-ayuda').textContent = canItin ? 'Toca un día para ver sus fechas o agregar una nueva.' : 'Toca un día para ver sus fechas.';
+  $('cal-lista').innerHTML = listaEventos(evs, canItin);
+}
+$('cal-prev').addEventListener('click', () => { const [y, m] = calMes.split('-').map(Number); const d = new Date(y, m - 2, 1); calMes = d.getFullYear() + '-' + pad(d.getMonth() + 1); renderCal(); });
+$('cal-next').addEventListener('click', () => { const [y, m] = calMes.split('-').map(Number); const d = new Date(y, m, 1); calMes = d.getFullYear() + '-' + pad(d.getMonth() + 1); renderCal(); });
+$('cal-grid').addEventListener('click', e => { const b = e.target.closest('[data-dia]'); if (b) abrirDiaCal(b.dataset.dia); });
+function abrirDiaCal(fe) {
+  const evs = eventosRango(fe, fe);
+  abrirModal('<h3>' + esc(fechaLarga(fe)) + ' ' + fe.slice(0, 4) + '</h3>' + listaEventos(evs, canItin) +
+    (canItin ? '<form id="fcal" class="stackf"><h4>Agregar fecha</h4><label for="fc-tipo">Tipo</label><select id="fc-tipo">' + TIPOS_FECHA.map(t => '<option>' + esc(t.id) + '</option>').join('') + '</select>' +
+      '<label for="fc-tit">Título</label><input type="text" id="fc-tit" maxlength="80" required placeholder="Ej.: Visita de auditoría SAG">' +
+      '<label for="fc-not">Notas (opcional)</label><input type="text" id="fc-not" maxlength="200">' +
+      '<div class="acc"><button class="btn" type="submit">Agregar</button><button class="btn s" type="button" id="fc-x">Cerrar</button></div></form>' : '<div class="acc"><button class="btn s" type="button" id="fc-x">Cerrar</button></div>'));
+  $('fc-x').onclick = cerrarModal;
+  if (canItin) $('fcal').onsubmit = async ev => {
+    ev.preventDefault();
+    const tit = limpio($('fc-tit').value); if (!tit) { toast('Escribe un título'); return; }
+    const { data, error } = await sb.from('fechas').insert({ fecha: fe, tipo: $('fc-tipo').value, titulo: tit, notas: limpio($('fc-not').value) || null }).select('id,fecha,tipo,titulo,notas').single();
+    if (error) { toast('No se pudo guardar: ' + errTxt(error), 8000); return; }
+    fechas.push({ ...data, id: +data.id, fecha: String(data.fecha).slice(0, 10) }); render(); abrirDiaCal(fe); toast('✓ Fecha agregada');
+  };
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-fdel]'); if (!b) return;
+  const x = fechas.find(y => y.id === Number(b.dataset.fdel)); if (!x) return;
+  if (!await confirmar('¿Borrar "' + x.titulo + '" del ' + fechaLarga(x.fecha) + '?', 'Borrar')) return;
+  const { error } = await sb.from('fechas').delete().eq('id', x.id);
+  if (error) { toast('No se pudo borrar: ' + errTxt(error), 8000); return; }
+  fechas = fechas.filter(y => y !== x); render(); toast('Fecha borrada');
+});
+
+/* =============================================================
+   HISTORIAL
+   ============================================================= */
 document.querySelectorAll('#h-tabs .tab').forEach(t => t.addEventListener('click', () => {
   histTab = t.dataset.t; document.querySelectorAll('#h-tabs .tab').forEach(x => x.classList.toggle('on', x === t)); renderHist();
 }));
 $('h-mes').addEventListener('change', renderHist);
+function resumenPedidos() {
+  const g = new Map();
+  ordenes.forEach(o => g.set('o' + o.id, { key: 'o' + o.id, maquina: o.maquina, pedido: o.pedido, tipo_papel: o.tipo_papel, medida: o.medida, ini: o.iniciado, fin: o.terminado, list: [] }));
+  visP().forEach(p => {
+    const k = p.orden_id != null && g.has('o' + p.orden_id) ? 'o' + p.orden_id : 'p' + p.maquina + '|' + (p.pedido || 'Sin pedido');
+    if (!g.has(k)) g.set(k, { key: k, maquina: p.maquina, pedido: p.pedido || 'Sin pedido', tipo_papel: p.tipo_papel, medida: p.medida, ini: p.creado, fin: null, list: [] });
+    g.get(k).list.push(p);
+  });
+  return [...g.values()].filter(x => x.list.length || !x.fin).map(x => ({ ...x, r: resumenP(x.list)[x.maquina] || { pal: 0, uni: 0, inc: 0, sueltas: 0 } })).sort((a, b) => a.ini < b.ini ? 1 : -1);
+}
 function renderHist() {
-  const dias = porDia();
-  const sel = $('h-mes'), cur = sel.value, meses = [...new Set(dias.map(d => d.fecha.slice(0, 7)))];
+  const dias = porDia(), sel = $('h-mes'), cur = sel.value;
+  const meses = [...new Set([...dias.map(d => d.fecha.slice(0, 7)), ...ordenes.map(o => dstr(new Date(o.iniciado)).slice(0, 7))])].sort().reverse();
   sel.innerHTML = '<option value="">Todos</option>' + meses.map(m => '<option value="' + esc(m) + '">' + esc(mesNom(m)) + '</option>').join('');
   sel.value = meses.includes(cur) ? cur : '';
   const mk = sel.value, enMes = fe => !mk || fe.startsWith(mk);
@@ -289,16 +664,23 @@ function renderHist() {
     if (!rows.length) { $('hist').innerHTML = '<p class="vacio">Aún no hay pallets registrados.</p>'; return; }
     const H = ['Fecha', ...MAQUINAS.flatMap(m => [m.nombre + ' pallets', m.nombre + ' ' + m.unidad])];
     $('hist').innerHTML = '<table class="stack"><thead><tr>' + H.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
-      rows.map(d => '<tr class="cl" tabindex="0" data-dia="' + esc(d.fecha) + '"><td data-l="Fecha">' + esc(fecha(d.fecha)) + '</td>' +
+      rows.map(d => '<tr class="cl" tabindex="0" data-dia="' + esc(d.fecha) + '"><td data-l="Fecha">' + esc(fecha(d.fecha)) + (feriadoDe(d.fecha) ? ' <span class="tag fer">feriado</span>' : '') + '</td>' +
         MAQUINAS.map(m => { const x = d.p[m.id]; return '<td data-l="' + esc(m.nombre) + ' pallets" class="num">' + x.pal + (x.inc ? ' + ' + x.inc + ' inc.' : '') + '</td><td data-l="' + esc(m.nombre + ' ' + m.unidad) + '" class="num"><b>' + f(x.uni) + '</b></td>'; }).join('') + '</tr>').join('') + '</tbody></table>';
-  } else {
-    $('h-ayuda').textContent = isDir ? 'Toca uno de tus registros para editarlo.' : 'Toca un registro para editarlo.';
-    const rs = visR().filter(r => enMes(r.fecha)).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0);
-    if (!rs.length) { $('hist').innerHTML = '<p class="vacio">Aún no hay registros de cajas o papel.</p>'; return; }
-    const H = ['Fecha', 'Registrado por', 'Cajas B', 'Cajas C', 'Cajas D', 'Producción m²', 'Recuperado m²'];
+  } else if (histTab === 'pedidos') {
+    $('h-ayuda').textContent = isDir ? 'Totales de cada pedido (todo el equipo o el trabajador elegido en "Ver").' : 'Totales de tus pallets en cada pedido.';
+    const rows = resumenPedidos().filter(x => enMes(dstr(new Date(x.ini))));
+    if (!rows.length) { $('hist').innerHTML = '<p class="vacio">Aún no hay pedidos.</p>'; return; }
+    const H = ['Pedido', 'Máquina', 'Tipo de papel', 'Medida', 'Inicio', 'Estado', 'Pallets', 'Total'];
     $('hist').innerHTML = '<table class="stack"><thead><tr>' + H.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
-      rs.map(r => '<tr' + (r.user_id === me.id ? ' class="cl" tabindex="0" data-edit="' + esc(r.fecha) + '"' : '') + '><td data-l="Fecha">' + esc(fecha(r.fecha)) + '</td>' + '<td data-l="Registrado por">' + esc(nombreDe(r)) + '</td>' +
-        '<td data-l="Cajas B" class="num">' + f(r.b) + '</td><td data-l="Cajas C" class="num">' + f(r.c) + '</td><td data-l="Cajas D" class="num">' + f(r.d) + '</td><td data-l="Producción m²" class="num"><b>' + f(prod(r)) + '</b></td><td data-l="Recuperado m²" class="num">' + f(rec(r)) + '</td></tr>').join('') + '</tbody></table>';
+      rows.map(x => { const m = maq(x.maquina); return '<tr><td data-l="Pedido"><b>' + esc(x.pedido) + '</b></td><td data-l="Máquina">' + esc(m.nombre) + '</td><td data-l="Tipo de papel">' + esc(x.tipo_papel || '—') + '</td><td data-l="Medida">' + esc(x.medida || '—') + '</td><td data-l="Inicio">' + esc(fecha(dstr(new Date(x.ini)))) + '</td><td data-l="Estado">' + (x.fin ? 'Terminado' : '<span class="tag M">en curso</span>') + '</td><td data-l="Pallets" class="num">' + x.r.pal + (x.r.inc ? ' + ' + x.r.inc + ' inc.' : '') + '</td><td data-l="Total" class="num"><b>' + f(x.r.uni) + ' ' + esc(m.unidad) + '</b></td></tr>'; }).join('') + '</tbody></table>';
+  } else {
+    $('h-ayuda').textContent = 'Toca uno de tus registros para editarlo.';
+    const rs = visR().filter(r => enMes(r.fecha)).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0);
+    if (!rs.length) { $('hist').innerHTML = '<p class="vacio">Aún no hay registros de papel recuperado.</p>'; return; }
+    const H = ['Fecha', 'Registrado por', 'Cajas B', 'Cajas C', 'Cajas D', 'Papel recuperado m²'];
+    $('hist').innerHTML = '<table class="stack"><thead><tr>' + H.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+      rs.map(r => '<tr' + (r.user_id === me.id ? ' class="cl" tabindex="0" data-edit="' + esc(r.fecha) + '"' : '') + '><td data-l="Fecha">' + esc(fecha(r.fecha)) + '</td><td data-l="Registrado por">' + esc(nombreDe(r)) + '</td>' +
+        '<td data-l="Cajas B" class="num">' + f(r.b) + '</td><td data-l="Cajas C" class="num">' + f(r.c) + '</td><td data-l="Cajas D" class="num">' + f(r.d) + '</td><td data-l="Papel recuperado m²" class="num"><b>' + f(m2(r)) + '</b></td></tr>').join('') + '</tbody></table>';
   }
 }
 function abrirDetalleDia(fe) {
@@ -310,319 +692,329 @@ function abrirDetalleDia(fe) {
 $('hist').addEventListener('click', e => {
   const d = e.target.closest('[data-dia]'), ed = e.target.closest('[data-edit]');
   if (d) abrirDetalleDia(d.dataset.dia);
-  if (ed) { $('f-fecha').value = ed.dataset.edit; location.hash = 'cajas'; }
+  if (ed) { $('f-fecha').value = ed.dataset.edit; location.hash = 'papel'; }
 });
 $('hist').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.click(); });
 
-/* ---------- Estadísticas ---------- */
-function agrupar(dias, keyFn) {
-  const g = new Map();
-  dias.forEach(d => {
-    const k = keyFn(d.fecha);
-    const o = g.get(k) || { k, dias: 0, prod: 0, rec: 0, u: Object.fromEntries(MAQUINAS.map(m => [m.id, 0])), pal: Object.fromEntries(MAQUINAS.map(m => [m.id, 0])) };
-    o.dias++; o.prod += d.prod; o.rec += d.rec; MAQUINAS.forEach(m => { o.u[m.id] += d.p[m.id].uni; o.pal[m.id] += d.p[m.id].pal; });
-    g.set(k, o);
-  });
-  return [...g.values()].sort((a, b) => a.k < b.k ? 1 : -1);
-}
-function tablaGrupos(gs, label, nom) {
-  if (!gs.length) return '<p class="vacio">Sin datos.</p>';
-  const H = [label, 'Días', ...MAQUINAS.flatMap(m => [m.nombre + ' ' + m.unidad, m.nombre + ' prom./día']), 'Cajas m²', 'Recuperado m²'];
-  return '<table class="stack"><thead><tr>' + H.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
-    gs.map(g => '<tr><td data-l="' + esc(H[0]) + '">' + esc(nom(g.k)) + '</td><td data-l="Días" class="num">' + g.dias + '</td>' +
-      MAQUINAS.map(m => '<td data-l="' + esc(m.nombre + ' ' + m.unidad) + '" class="num"><b>' + f(g.u[m.id]) + '</b></td><td data-l="' + esc(m.nombre) + ' prom./día" class="num">' + f(g.u[m.id] / g.dias) + '</td>').join('') +
-      '<td data-l="Cajas m²" class="num">' + f(g.prod) + '</td><td data-l="Recuperado m²" class="num">' + f(g.rec) + '</td></tr>').join('') + '</tbody></table>';
-}
-function renderStats() {
-  const dias = porDia();
-  const mk = hoyStr().slice(0, 7), mesD = dias.filter(d => d.fecha.startsWith(mk));
-  const tot = (list, fn) => list.reduce((s, d) => s + fn(d), 0);
-  const diasCon = (list, fn) => list.filter(d => fn(d) > 0).length;
-  $('s-kp').innerHTML = MAQUINAS.map(m => {
-    const fn = d => d.p[m.id].uni, t = tot(dias, fn), n = diasCon(dias, fn), pal = tot(dias, d => d.p[m.id].pal);
-    return '<div class="k' + (m.cls ? ' g' : '') + '"><small>' + esc(m.nombre) + ' · acumulado</small><b class="num">' + f(t) + '</b><i>' + m.unidad + ' · ' + f(pal) + ' pallets · prom. ' + (n ? f(t / n) : '—') + ' por día · este mes ' + f(tot(mesD, fn)) + '</i></div>';
-  }).join('') +
-    '<div class="k a"><small>Cajas B / C / D · acumulado</small><b class="num">' + f(tot(dias, d => d.prod)) + '</b><i>m² · prom. ' + (diasCon(dias, d => d.prod) ? f(tot(dias, d => d.prod) / diasCon(dias, d => d.prod)) : '—') + ' por día</i></div>' +
-    '<div class="k r"><small>Papel recuperado · acumulado</small><b class="num">' + f(tot(dias, d => d.rec)) + '</b><i>m² · prom. ' + (diasCon(dias, d => d.rec) ? f(tot(dias, d => d.rec) / diasCon(dias, d => d.rec)) : '—') + ' por día</i></div>';
-
-  /* Por trabajador (solo director, mes actual) */
-  if (isDir && !ver) {
-    const us = new Map();
-    const get = u => { if (!us.has(u)) us.set(u, { u, prod: 0, rec: 0, x: Object.fromEntries(MAQUINAS.map(m => [m.id, 0])) }); return us.get(u); };
-    pallets.filter(p => p.fecha.startsWith(mk)).forEach(p => { const o = get(p.user_id); o.x[p.maquina] = (o.x[p.maquina] || 0) + p.unidades; });
-    registros.filter(r => r.fecha.startsWith(mk)).forEach(r => { const o = get(r.user_id); o.prod += prod(r); o.rec += rec(r); });
-    const rows = [...us.values()].sort((a, b) => nombreId(a.u).localeCompare(nombreId(b.u)));
-    const H = ['Trabajador', ...MAQUINAS.map(m => m.nombre + ' ' + m.unidad), 'Cajas m²', 'Recuperado m²'];
-    $('s-trab').innerHTML = '<h3>Por trabajador · ' + esc(mesNom(mk).toLowerCase()) + '</h3>' + (rows.length ? '<table class="stack"><thead><tr>' + H.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
-      rows.map(o => '<tr><td data-l="Trabajador">' + esc(nombreId(o.u)) + '</td>' + MAQUINAS.map(m => '<td data-l="' + esc(m.nombre + ' ' + m.unidad) + '" class="num"><b>' + f(o.x[m.id]) + '</b></td>').join('') + '<td data-l="Cajas m²" class="num">' + f(o.prod) + '</td><td data-l="Recuperado m²" class="num">' + f(o.rec) + '</td></tr>').join('') + '</tbody></table>' : '<p class="vacio">Sin datos este mes.</p>');
-  } else $('s-trab').innerHTML = '';
-
-  $('sem').innerHTML = tablaGrupos(agrupar(dias, lunes), 'Semana', k => 'Semana del ' + pd(k).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }));
-  $('mes').innerHTML = tablaGrupos(agrupar(dias, x => x.slice(0, 7)), 'Mes', mesNom);
-}
-
-
-/* ---------- Gráfico del historial ---------- */
+/* ---------- Gráfico de líneas ---------- */
 const GSERIES = [
-  ...MAQUINAS.map((m, i) => ({ id: m.id, nom: m.nombre + ' (' + m.unidad + ')', col: i ? 'var(--d)' : 'var(--b)', val: d => d.p[m.id].uni })),
-  { id: 'prod', nom: 'Cajas B/C/D (m²)', col: 'var(--c)', val: d => d.prod },
-  { id: 'rec', nom: 'Papel recuperado (m²)', col: 'var(--red)', val: d => d.rec }
+  ...MAQUINAS.map(m => ({ id: m.id, nom: m.nombre, uni: m.unidad, col: m.col, val: d => d.p[m.id].uni })),
+  { id: 'rec', nom: 'Papel recuperado', uni: 'm²', col: 'var(--c)', val: d => d.rec }
 ];
-let gPer = 'dia';
-$('g-serie').innerHTML = '<option value="todas">Todas juntas</option>' + GSERIES.map(g => '<option value="' + g.id + '">' + esc(g.nom) + '</option>').join('');
+$('g-serie').innerHTML = '<option value="todas">Todas juntas</option>' + GSERIES.map(g => '<option value="' + g.id + '">' + esc(g.nom + ' (' + g.uni + ')') + '</option>').join('');
 $('g-serie').addEventListener('change', renderGraf);
 document.querySelectorAll('#g-per .tab').forEach(t => t.addEventListener('click', () => {
   gPer = t.dataset.p; document.querySelectorAll('#g-per .tab').forEach(x => x.classList.toggle('on', x === t)); renderGraf();
 }));
 function periodos() {
   const hoy = new Date(), out = [];
-  if (gPer === 'dia') { for (let i = 29; i >= 0; i--) { const d = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - i); out.push({ k: dstr(d), lab: pad(d.getDate()) + '/' + pad(d.getMonth() + 1), largo: fecha(dstr(d)) }); } }
+  if (gPer === 'dia') { for (let i = 29; i >= 0; i--) { const d = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - i), k = dstr(d), fer = feriadoDe(k); out.push({ k, lab: pad(d.getDate()) + '/' + pad(d.getMonth() + 1), largo: fecha(k) + (fer ? ' (feriado: ' + fer.nombre + ')' : ''), fer: !!fer }); } }
   else if (gPer === 'mes') { for (let i = 11; i >= 0; i--) { const d = new Date(hoy.getFullYear(), hoy.getMonth() - i, 1), k = d.getFullYear() + '-' + pad(d.getMonth() + 1); out.push({ k, lab: d.toLocaleDateString('es-CL', { month: 'short' }).replace('.', '').slice(0, 3), largo: mesNom(k) }); } }
   else { const ys = [...registros, ...pallets].map(x => +x.fecha.slice(0, 4)).filter(Boolean); const y0 = Math.min(hoy.getFullYear(), ...ys); for (let y = y0; y <= hoy.getFullYear(); y++) out.push({ k: String(y), lab: String(y), largo: 'Año ' + y }); }
   return out;
 }
 const kPer = fe => gPer === 'dia' ? fe : gPer === 'mes' ? fe.slice(0, 7) : fe.slice(0, 4);
-function barras(serie, pers, sumas, alto) {
-  const vals = pers.map(p => sumas.get(p.k) ? serie.val(sumas.get(p.k)) : 0), mx = Math.max(1, ...vals), pocos = pers.length <= 12;
-  const lab = (p, i) => pocos || i % 5 === 4 || i === pers.length - 1 ? esc(p.lab) : '';
-  return '<div class="gch" style="height:' + alto + 'px">' + pers.map((p, i) => '<div class="col" tabindex="0" data-t="' + esc(p.largo + ': ' + f(vals[i]) + ' ' + serie.nom.replace(/^.*\(|\)$/g, '')) + '">' +
-    (pocos && vals[i] ? '<span class="v num">' + f(vals[i]) + '</span>' : '') + '<div class="bar" style="height:' + (vals[i] ? Math.max(2, vals[i] / mx * 100) : 0) + '%;background:' + serie.col + '"></div></div>').join('') + '</div>' +
-    '<div class="gx">' + pers.map((p, i) => '<span>' + lab(p, i) + '</span>').join('') + '</div>' +
-    '<p class="gt">Total: <b class="num">' + f(vals.reduce((a, b) => a + b, 0)) + '</b> ' + esc(serie.nom.replace(/^.*\(|\)$/g, '')) + '</p>';
+let gData = [];
+function linea(serie, pers, sumas, alto, W) {
+  const vals = pers.map(p => sumas.get(p.k) ? serie.val(sumas.get(p.k)) : 0), mx = Math.max(1, ...vals);
+  const top = Math.pow(10, Math.floor(Math.log10(mx))), nice = Math.ceil(mx / top) * top;
+  const L = 44, R = 10, T = 14, B = 24, w = Math.max(240, W), h = alto, iw = w - L - R, ih = h - T - B, n = pers.length;
+  const X = i => L + (n === 1 ? iw / 2 : i * iw / (n - 1)), Y = v => T + ih - v / nice * ih;
+  let s = '<svg class="lsvg" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '" role="img" aria-label="' + esc(serie.nom) + '">';
+  pers.forEach((p, i) => { if (p.fer) { const bw = Math.max(4, iw / Math.max(1, n - 1)); s += '<rect x="' + (X(i) - bw / 2) + '" y="' + T + '" width="' + bw + '" height="' + ih + '" fill="var(--red)" opacity=".12"/>'; } });
+  [0, .5, 1].forEach(t => { const v = nice * t, y = Y(v); s += '<line x1="' + L + '" x2="' + (w - R) + '" y1="' + y + '" y2="' + y + '" stroke="var(--line)"/><text x="' + (L - 6) + '" y="' + (y + 4) + '" text-anchor="end" class="ax">' + esc(f(v)) + '</text>'; });
+  const pts = vals.map((v, i) => X(i) + ',' + Y(v)).join(' ');
+  s += '<polygon points="' + L + ',' + Y(0) + ' ' + pts + ' ' + X(n - 1) + ',' + Y(0) + '" fill="' + serie.col + '" opacity=".12"/>';
+  s += '<polyline points="' + pts + '" fill="none" stroke="' + serie.col + '" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
+  const paso = n > 12 ? 5 : 1;
+  pers.forEach((p, i) => {
+    if (vals[i] || n <= 12) s += '<circle cx="' + X(i) + '" cy="' + Y(vals[i]) + '" r="' + (n > 12 ? 3 : 4) + '" fill="' + serie.col + '"/>';
+    if (i % paso === (n - 1) % paso) s += '<text x="' + X(i) + '" y="' + (h - 6) + '" text-anchor="' + (i === n - 1 && n > 1 ? 'end' : i === 0 && n > 1 ? 'start' : 'middle') + '" class="ax">' + esc(p.lab) + '</text>';
+  });
+  const idx = gData.length; gData.push({ serie, pers, vals, X, L, R, w });
+  s += '<rect x="' + L + '" y="0" width="' + iw + '" height="' + h + '" fill="transparent" data-g="' + idx + '" class="hit"/></svg>';
+  return s + '<p class="gt">Total: <b class="num">' + f(vals.reduce((a, b) => a + b, 0)) + '</b> ' + esc(serie.uni) + (gPer === 'dia' && pers.some(p => p.fer) ? ' · <span class="fer-k"></span> feriado' : '') + '</p>';
 }
 function renderGraf() {
-  if (!me) return;
+  if (!me || !rol) return;
   const pers = periodos(), sumas = new Map();
   porDia().forEach(d => {
     const k = kPer(d.fecha); let o = sumas.get(k);
-    if (!o) { o = { prod: 0, rec: 0, p: resumenP([]) }; sumas.set(k, o); }
-    o.prod += d.prod; o.rec += d.rec; MAQUINAS.forEach(m => { o.p[m.id].uni += d.p[m.id].uni; o.p[m.id].pal += d.p[m.id].pal; });
+    if (!o) { o = { rec: 0, p: resumenP([]) }; sumas.set(k, o); }
+    o.rec += d.rec; MAQUINAS.forEach(m => { o.p[m.id].uni += d.p[m.id].uni; o.p[m.id].pal += d.p[m.id].pal; });
   });
-  const sel = $('g-serie').value;
-  const lista = sel === 'todas' ? GSERIES : GSERIES.filter(g => g.id === sel);
-  $('graf').innerHTML = lista.map(g => (sel === 'todas' ? '<h4 class="gh"><span class="dot" style="background:' + g.col + '"></span>' + esc(g.nom) + '</h4>' : '') + barras(g, pers, sumas, sel === 'todas' ? 110 : 220)).join('');
-  $('g-tip').textContent = 'Toca una barra para ver su valor.' + (isDir ? ' Muestra: ' + (ver ? nombreId(ver) : 'todo el equipo') + '.' : '');
+  const sel = $('g-serie').value, lista = sel === 'todas' ? GSERIES : GSERIES.filter(g => g.id === sel);
+  const W = $('graf').clientWidth || 340; gData = [];
+  $('graf').innerHTML = lista.map(g => (sel === 'todas' ? '<h4 class="gh"><span class="dot" style="background:' + g.col + '"></span>' + esc(g.nom + ' (' + g.uni + ')') + '</h4>' : '') + linea(g, pers, sumas, sel === 'todas' ? 150 : 240, W)).join('');
+  $('g-tip').textContent = 'Toca el gráfico para ver el valor de cada punto.' + (isDir ? ' Muestra: ' + (ver ? nombreId(ver) : 'todo el equipo') + '.' : '');
 }
-$('graf').addEventListener('click', e => { const c = e.target.closest('.col'); if (c) $('g-tip').textContent = c.dataset.t; });
-$('graf').addEventListener('focusin', e => { const c = e.target.closest('.col'); if (c) $('g-tip').textContent = c.dataset.t; });
-$('graf').addEventListener('mouseover', e => { const c = e.target.closest('.col'); if (c) $('g-tip').textContent = c.dataset.t; });
+function tipGraf(e) {
+  const r = e.target.closest('.hit'); if (!r) return;
+  const g = gData[+r.dataset.g], svg = r.ownerSVGElement, bb = svg.getBoundingClientRect(), x = (e.clientX - bb.left) * (g.w / bb.width);
+  let best = 0, dist = 1e9; g.pers.forEach((p, i) => { const dd = Math.abs(g.X(i) - x); if (dd < dist) { dist = dd; best = i; } });
+  $('g-tip').textContent = g.serie.nom + ' · ' + g.pers[best].largo + ': ' + f(g.vals[best]) + ' ' + g.serie.uni;
+}
+$('graf').addEventListener('click', tipGraf); $('graf').addEventListener('mousemove', tipGraf);
+let gW = 0; new ResizeObserver(() => { const w = $('graf').clientWidth; if (w && Math.abs(w - gW) > 8) { gW = w; renderGraf(); } }).observe($('graf'));
 
-/* ---------- Nombre del trabajador ---------- */
-let nombreObligatorio = false;
+/* =============================================================
+   ESTADÍSTICAS
+   ============================================================= */
+function agrupar(dias, keyFn) {
+  const g = new Map();
+  dias.forEach(d => {
+    const k = keyFn(d.fecha);
+    const o = g.get(k) || { k, dias: 0, rec: 0, u: Object.fromEntries(MAQUINAS.map(m => [m.id, 0])) };
+    o.dias++; o.rec += d.rec; MAQUINAS.forEach(m => { o.u[m.id] += d.p[m.id].uni; });
+    g.set(k, o);
+  });
+  return [...g.values()].sort((a, b) => a.k < b.k ? 1 : -1);
+}
+function tablaGrupos(gs, label, nom) {
+  if (!gs.length) return '<p class="vacio">Sin datos.</p>';
+  const H = [label, 'Días', ...MAQUINAS.flatMap(m => [m.nombre + ' ' + m.unidad, m.nombre + ' prom./día']), 'Papel recuperado m²'];
+  return '<table class="stack"><thead><tr>' + H.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+    gs.map(g => '<tr><td data-l="' + esc(H[0]) + '">' + esc(nom(g.k)) + '</td><td data-l="Días" class="num">' + g.dias + '</td>' +
+      MAQUINAS.map(m => '<td data-l="' + esc(m.nombre + ' ' + m.unidad) + '" class="num"><b>' + f(g.u[m.id]) + '</b></td><td data-l="' + esc(m.nombre) + ' prom./día" class="num">' + f(g.u[m.id] / g.dias) + '</td>').join('') +
+      '<td data-l="Papel recuperado m²" class="num">' + f(g.rec) + '</td></tr>').join('') + '</tbody></table>';
+}
+function renderStats() {
+  const dias = porDia(), mk = hoyStr().slice(0, 7), mesD = dias.filter(d => d.fecha.startsWith(mk));
+  const tot = (list, fn) => list.reduce((s, d) => s + fn(d), 0), diasCon = (list, fn) => list.filter(d => fn(d) > 0).length;
+  $('s-kp').innerHTML = MAQUINAS.map(m => {
+    const fn = d => d.p[m.id].uni, t = tot(dias, fn), n = diasCon(dias, fn), pal = tot(dias, d => d.p[m.id].pal);
+    return '<div class="k' + (m.cls ? ' g' : '') + '"><small>' + esc(m.nombre) + ' · acumulado</small><b class="num">' + f(t) + '</b><i>' + m.unidad + ' · ' + f(pal) + ' pallets · prom. ' + (n ? f(t / n) : '—') + ' por día · este mes ' + f(tot(mesD, fn)) + '</i></div>';
+  }).join('') + (() => { const fn = d => d.rec, t = tot(dias, fn), n = diasCon(dias, fn); return '<div class="k a"><small>Papel recuperado · acumulado</small><b class="num">' + f(t) + '</b><i>m² · prom. ' + (n ? f(t / n) : '—') + ' por día · este mes ' + f(tot(mesD, fn)) + '</i></div>'; })();
+  if (isDir && !ver) {
+    const us = new Map(), get = u => { if (!us.has(u)) us.set(u, { u, rec: 0, x: Object.fromEntries(MAQUINAS.map(m => [m.id, 0])) }); return us.get(u); };
+    pallets.filter(p => p.fecha.startsWith(mk)).forEach(p => { const o = get(p.user_id); o.x[p.maquina] = (o.x[p.maquina] || 0) + p.unidades; });
+    registros.filter(r => r.fecha.startsWith(mk)).forEach(r => { get(r.user_id).rec += m2(r); });
+    const rows = [...us.values()].sort((a, b) => nombreId(a.u).localeCompare(nombreId(b.u)));
+    const H = ['Trabajador', ...MAQUINAS.map(m => m.nombre + ' ' + m.unidad), 'Papel recuperado m²'];
+    $('s-trab').innerHTML = '<h3>Por trabajador · ' + esc(mesNom(mk).toLowerCase()) + '</h3>' + (rows.length ? '<table class="stack"><thead><tr>' + H.map(h => '<th>' + esc(h) + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.map(o => '<tr><td data-l="Trabajador">' + esc(nombreId(o.u)) + '</td>' + MAQUINAS.map(m => '<td data-l="' + esc(m.nombre + ' ' + m.unidad) + '" class="num"><b>' + f(o.x[m.id]) + '</b></td>').join('') + '<td data-l="Papel recuperado m²" class="num">' + f(o.rec) + '</td></tr>').join('') + '</tbody></table>' : '<p class="vacio">Sin datos este mes.</p>');
+  } else $('s-trab').innerHTML = '';
+  $('sem').innerHTML = tablaGrupos(agrupar(dias, lunes), 'Semana', k => 'Semana del ' + pd(k).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }));
+  $('mes').innerHTML = tablaGrupos(agrupar(dias, x => x.slice(0, 7)), 'Mes', mesNom);
+}
+
+/* =============================================================
+   MI CUENTA
+   ============================================================= */
+function renderCuenta() {
+  if (!me || !rol) return;
+  const yo = miPersonal(), dato = (l, v) => v ? '<div class="dato"><small>' + l + '</small>' + esc(v) + '</div>' : '';
+  $('c-datos').innerHTML = dato('Nombre', me.nombre || '—') + dato('Correo', me.email) + dato('Rol', ROLES[rol]) +
+    (yo ? dato('Cargo', yo.cargo) + dato('Turno', yo.turno) + dato('Teléfono', yo.telefono) + dato('Fecha de ingreso', yo.fecha_ingreso ? fechaLarga(String(yo.fecha_ingreso).slice(0, 10)) + ' ' + String(yo.fecha_ingreso).slice(0, 4) : '') : '');
+  $('c-admin').hidden = !isDir;
+}
+$('c-nombre').addEventListener('click', () => pedirNombre(false));
+$('c-clave').addEventListener('click', () => pedirClave(false));
+$('salir').addEventListener('click', async () => { await sb.auth.signOut(); location.hash = ''; });
+$('sa-salir').addEventListener('click', async () => { await sb.auth.signOut(); });
+
 function pedirNombre(obligatorio) {
   nombreObligatorio = obligatorio;
-  abrirModal('<h3>' + (obligatorio ? '¿Cómo te llamas?' : 'Cambiar mi nombre') + '</h3><form id="fnom">' +
+  abrirModal('<h3>' + (obligatorio ? '¿Cómo te llamas?' : 'Cambiar mi nombre') + '</h3><form id="fnom" class="stackf">' +
     '<p class="mut">Tu nombre aparece en cada pallet y registro que anotes, para que se sepa quién lo hizo.</p>' +
-    '<label for="n-nom">Nombre y apellido</label><input type="text" id="n-nom" maxlength="60" autocomplete="name" required style="width:100%;font-size:20px;padding:10px 12px;min-height:52px;border:2px solid var(--line);border-radius:12px;background:var(--bg);margin:6px 0 4px">' +
+    '<label for="n-nom">Nombre y apellido</label><input type="text" id="n-nom" maxlength="60" autocomplete="name" required>' +
     '<div class="acc"><button class="btn" type="submit">Guardar</button>' + (obligatorio ? '' : '<button class="btn s" type="button" id="n-x">Cancelar</button>') + '</div><p class="err" id="n-err"></p></form>');
   $('n-nom').value = me.nombre || ''; $('n-nom').focus();
   if (!obligatorio) $('n-x').onclick = cerrarModal;
   $('fnom').onsubmit = async ev => {
     ev.preventDefault();
-    const n = $('n-nom').value.trim().replace(/\s+/g, ' ');
+    const n = limpio($('n-nom').value);
     if (n.length < 2) { $('n-err').textContent = 'Escribe tu nombre.'; return; }
     const { error } = await sb.from('perfiles').upsert({ user_id: me.id, email: me.email, nombre: n, actualizado: new Date().toISOString() }, { onConflict: 'user_id' });
     if (error) { $('n-err').textContent = 'No se pudo guardar: ' + errTxt(error); return; }
-    me.nombre = n; perf.set(me.id, n); nombreObligatorio = false; cerrarModal(); llenarFiltro(); render(); renderItin(); toast('✓ Nombre guardado');
+    me.nombre = n; perf.set(me.id, n); nombreObligatorio = false; cerrarModal(); llenarFiltro(); render(); toast('✓ Nombre guardado');
   };
 }
-document.addEventListener('click', e => { if (e.target.closest('#mi-nombre')) pedirNombre(false); });
+function pedirClave(obligatorio) {
+  nombreObligatorio = obligatorio;
+  abrirModal('<h3>' + (obligatorio ? 'Crea tu contraseña' : 'Cambiar contraseña') + '</h3><form id="fcla" class="stackf">' +
+    (obligatorio ? '<p class="mut">Es tu primer ingreso. Elige una contraseña nueva que solo tú sepas (mínimo 6 caracteres).</p>' : '') +
+    '<label for="k-1">Contraseña nueva</label><input type="password" id="k-1" minlength="6" autocomplete="new-password" required>' +
+    '<label for="k-2">Repite la contraseña</label><input type="password" id="k-2" minlength="6" autocomplete="new-password" required>' +
+    '<div class="acc"><button class="btn" type="submit">Guardar</button>' + (obligatorio ? '' : '<button class="btn s" type="button" id="k-x">Cancelar</button>') + '</div><p class="err" id="k-err"></p></form>');
+  $('k-1').focus(); if (!obligatorio) $('k-x').onclick = cerrarModal;
+  $('fcla').onsubmit = async ev => {
+    ev.preventDefault();
+    const a = $('k-1').value, b = $('k-2').value;
+    if (a.length < 6) { $('k-err').textContent = 'Debe tener al menos 6 caracteres.'; return; }
+    if (a !== b) { $('k-err').textContent = 'Las contraseñas no coinciden.'; return; }
+    const { error } = await sb.auth.updateUser({ password: a, data: { cambiar_clave: false } });
+    if (error) { $('k-err').textContent = /same|different/i.test(errTxt(error)) ? 'Debe ser distinta a la contraseña inicial.' : 'No se pudo cambiar: ' + errTxt(error); return; }
+    if (me.meta) me.meta.cambiar_clave = false;
+    nombreObligatorio = false; cerrarModal(); toast('✓ Contraseña actualizada');
+    if (!perf.get(me.id)) autoNombre();
+  };
+}
 
-/* ---------- Itinerario ---------- */
-const BLOQUES = [
-  { lab: 'Mañana', desde: 0, hasta: 750 },
-  { lab: '12:30–13:00', desde: 750, hasta: 780 },
-  { lab: '13:00–13:30', desde: 780, hasta: 810 },
-  { lab: '13:30–14:00', desde: 810, hasta: 840 },
-  { lab: 'Tarde', desde: 840, hasta: 1440 }
-];
-let canItin = false, personal = [], tareas = [], itin = new Map(), itFecha = hoyStr();
-const tarea = id => tareas.find(t => t.id === id);
-const normTxt = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
-const esAlm = t => !!t && normTxt(t.nombre) === 'almuerzo';
-const colorOk = c => /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#e3e3e3';
-function txtColor(hex) { const n = parseInt(colorOk(hex).slice(1), 16), r = n >> 16 & 255, g = n >> 8 & 255, b = n & 255; return (0.299 * r + 0.587 * g + 0.114 * b) > 150 ? '#111' : '#fff'; }
-const estiloT = t => 'background:' + colorOk(t.color) + ';color:' + txtColor(t.color);
-
-async function cargarCatalogos() {
-  const [p, t] = await Promise.all([
-    sb.from('personal').select('id,nombre,orden,activo').order('orden'),
-    sb.from('tareas').select('id,nombre,color,orden,activo').order('orden')
-  ]);
-  if (p.error) throw p.error; if (t.error) throw t.error;
-  personal = p.data.map(x => ({ ...x, id: +x.id })); tareas = t.data.map(x => ({ ...x, id: +x.id }));
+/* =============================================================
+   EQUIPO (solo director)
+   ============================================================= */
+$('e-buscar').addEventListener('input', renderEquipo);
+$('e-nuevo').addEventListener('click', () => formPersona(null));
+const accesoDe = email => email ? accesos.find(a => a.email === email.toLowerCase()) : null;
+function renderEquipo() {
+  if (!isDir) return;
+  const q = normTxt($('e-buscar').value);
+  const emails = new Set(personal.filter(p => p.email).map(p => p.email.toLowerCase()));
+  const sueltos = accesos.filter(a => !emails.has(a.email)).map(a => ({ id: null, nombre: perfilPorEmail(a.email) || quien(a.email), email: a.email, activo: true, soloCuenta: true }));
+  const filas = [...personal, ...sueltos].filter(p => !q || normTxt(p.nombre).includes(q) || normTxt(p.email).includes(q));
+  const act = filas.filter(p => p.activo), arch = filas.filter(p => !p.activo);
+  const fila = p => {
+    const a = accesoDe(p.email);
+    const est = !p.email ? '<span class="tag gris">sin cuenta</span>' : !a ? '<span class="tag gris">sin acceso</span>' : a.activo ? '<span class="tag ok">' + ROLES[a.rol] + '</span>' : '<span class="tag fer">desactivada</span>';
+    return '<li><span class="t"><b>' + esc(p.nombre) + '</b> ' + est + '<small>' + esc([p.cargo, p.turno, p.email].filter(Boolean).join(' · ') || (p.soloCuenta ? 'Cuenta sin ficha en el personal' : 'Sin datos')) + '</small></span>' +
+      '<button class="del ed" type="button" data-per="' + (p.id != null ? p.id : 'e:' + esc(p.email)) + '">Editar</button></li>';
+  };
+  $('e-lista').innerHTML = (act.length ? '<ul class="items">' + act.map(fila).join('') + '</ul>' : '<p class="vacio">Sin personas.</p>') +
+    (arch.length ? '<h3>Archivados</h3><ul class="items">' + arch.map(fila).join('') + '</ul>' : '');
 }
-async function cargarItin(rapido) {
-  if (!me) return;
-  try {
-    if (!rapido || !personal.length) await cargarCatalogos();
-    const f0 = itFecha;
-    const { data, error } = await sb.from('itinerario').select('personal_id,bloque,tarea_id').eq('fecha', f0);
-    if (error) throw error;
-    if (f0 !== itFecha) return;
-    itin = new Map(data.filter(x => x.tarea_id != null).map(x => [(+x.personal_id) + '|' + (+x.bloque), +x.tarea_id]));
-    renderItin();
-  } catch (err) { console.error(err); $('it-grid').innerHTML = '<p class="err">No se pudo cargar el itinerario: ' + esc(errTxt(err)) + '</p>'; }
-}
-function bloqueAhora() { if (itFecha !== hoyStr()) return -1; const d = new Date(), m = d.getHours() * 60 + d.getMinutes(); return BLOQUES.findIndex(b => m >= b.desde && m < b.hasta); }
-function miPersonal() { const n = normTxt(me && me.nombre); return n ? personal.find(p => normTxt(p.nombre) === n) : null; }
-function celHtml(pid, b) {
-  const t = tarea(itin.get(pid + '|' + b));
-  const cls = !t ? 'cel vac' : esAlm(t) ? 'cel alm' : 'cel';
-  const st = t && !esAlm(t) ? ' style="' + estiloT(t) + '"' : '';
-  const txt = t ? esc(t.nombre) : (canItin ? '+' : '');
-  return canItin ? '<button type="button" class="' + cls + '"' + st + ' data-cel="' + pid + '|' + b + '" aria-label="' + esc(BLOQUES[b].lab) + '">' + txt + '</button>' : '<div class="' + cls + '"' + st + '>' + txt + '</div>';
-}
-function renderItin() {
-  if (!me) return;
-  $('it-fecha').value = itFecha;
-  $('it-tools').hidden = !canItin;
-  const conDatos = new Set([...itin.keys()].map(k => +k.split('|')[0]));
-  const filas = personal.filter(p => p.activo || conDatos.has(p.id)), ahora = bloqueAhora(), yo = miPersonal();
-  $('it-ayuda').textContent = canItin ? 'Toca una celda para asignar la tarea.' : (itin.size ? '' : 'Todavía no hay itinerario para este día.');
-  $('it-mio').innerHTML = yo ? '<div class="mio"><h4>Tu día · ' + esc(fecha(itFecha)) + '</h4><div class="bl">' + BLOQUES.map((b, i) => { const t = tarea(itin.get(yo.id + '|' + i)); return '<div' + (i === ahora ? ' style="font-weight:800"' : '') + '><small>' + b.lab + (i === ahora ? ' · ahora' : '') + '</small>' + (t ? esc(t.nombre) : '—') + '</div>'; }).join('') + '</div></div>' : '';
-  if (!filas.length) { $('it-grid').innerHTML = '<p class="vacio">No hay personal cargado.</p>'; return; }
-  $('it-grid').innerHTML = '<table class="it"><thead><tr><th class="n">Personal</th>' + BLOQUES.map((b, i) => '<th' + (i === ahora ? ' class="now"' : '') + '>' + b.lab + '</th>').join('') + '</tr></thead><tbody>' +
-    filas.map(p => '<tr' + (yo && yo.id === p.id ? ' class="yo"' : '') + '><td class="n">' + esc(p.nombre) + '</td>' + BLOQUES.map((b, i) => '<td' + (i === ahora ? ' class="now"' : '') + '>' + celHtml(p.id, i) + '</td>').join('') + '</tr>').join('') + '</tbody></table>';
-}
-$('it-grid').addEventListener('click', e => { const c = e.target.closest('[data-cel]'); if (c && canItin) editarCelda(c.dataset.cel); });
-function editarCelda(key) {
-  const [pid, b] = key.split('|').map(Number), p = personal.find(x => x.id === pid), actual = itin.get(key);
-  abrirModal('<h3>' + esc(p.nombre) + '</h3><p class="mut">' + esc(fecha(itFecha)) + ' · ' + BLOQUES[b].lab + '</p><div class="chips">' +
-    tareas.filter(t => t.activo).map(t => '<button type="button" class="chip' + (t.id === actual ? ' sel' : '') + '" data-t="' + t.id + '" style="' + estiloT(t) + (esAlm(t) ? ';border-color:var(--line)' : '') + '">' + esc(t.nombre) + '</button>').join('') +
-    '<button type="button" class="chip" data-t="" style="border-color:var(--line);background:var(--bg);color:var(--ink)">Vacío</button></div>' +
-    '<label class="chk"><input type="checkbox" id="c-fila"> Aplicar a todo el día de esta persona (sin tocar el almuerzo)</label>' +
-    '<div class="acc"><button class="btn s" type="button" id="c-x">Cancelar</button></div>');
-  $('c-x').onclick = cerrarModal;
-  $('m-box').querySelectorAll('[data-t]').forEach(btn => btn.onclick = async () => {
-    const tid = btn.dataset.t ? Number(btn.dataset.t) : null, fila = $('c-fila').checked;
-    const bls = fila ? BLOQUES.map((_, i) => i).filter(i => i === b || !esAlm(tarea(itin.get(pid + '|' + i)))) : [b];
-    cerrarModal();
-    try { await guardarCeldas(bls.map(i => ({ pid, b: i, tid }))); toast('✓ Itinerario actualizado'); }
-    catch (err) { console.error(err); toast('No se pudo guardar: ' + errTxt(err), 8000); }
-  });
-}
-async function guardarCeldas(cs) {
-  const up = cs.filter(c => c.tid).map(c => ({ fecha: itFecha, personal_id: c.pid, bloque: c.b, tarea_id: c.tid, actualizado: new Date().toISOString() }));
-  if (up.length) { const { error } = await sb.from('itinerario').upsert(up, { onConflict: 'fecha,personal_id,bloque' }); if (error) throw error; }
-  for (const c of cs.filter(c => !c.tid)) { const { error } = await sb.from('itinerario').delete().eq('fecha', itFecha).eq('personal_id', c.pid).eq('bloque', c.b); if (error) throw error; }
-  cs.forEach(c => { const k = c.pid + '|' + c.b; if (c.tid) itin.set(k, c.tid); else itin.delete(k); });
-  renderItin();
-}
-function moverDia(n) { const d = pd(itFecha); d.setDate(d.getDate() + n); itFecha = dstr(d); itin = new Map(); renderItin(); cargarItin(true); }
-$('it-prev').addEventListener('click', () => moverDia(-1));
-$('it-next').addEventListener('click', () => moverDia(1));
-$('it-hoy').addEventListener('click', () => { itFecha = hoyStr(); itin = new Map(); renderItin(); cargarItin(true); });
-$('it-fecha').addEventListener('change', e => { if (/^\d{4}-\d{2}-\d{2}$/.test(e.target.value)) { itFecha = e.target.value; itin = new Map(); renderItin(); cargarItin(true); } });
-$('it-copiar').addEventListener('click', async () => {
-  try {
-    const { data: prev, error } = await sb.from('itinerario').select('fecha').lt('fecha', itFecha).order('fecha', { ascending: false }).limit(1);
-    if (error) throw error;
-    if (!prev.length) { toast('No hay un día anterior con itinerario'); return; }
-    const pf = String(prev[0].fecha).slice(0, 10);
-    if (!await confirmar('¿Copiar el itinerario del ' + fecha(pf) + ' al ' + fecha(itFecha) + '?' + (itin.size ? ' Se reemplaza lo que ya hay en este día.' : ''), 'Copiar')) return;
-    const { data, error: e2 } = await sb.from('itinerario').select('personal_id,bloque,tarea_id').eq('fecha', pf);
-    if (e2) throw e2;
-    const rows = data.filter(x => x.tarea_id != null).map(x => ({ fecha: itFecha, personal_id: +x.personal_id, bloque: +x.bloque, tarea_id: +x.tarea_id }));
-    const { error: e3 } = await sb.from('itinerario').delete().eq('fecha', itFecha); if (e3) throw e3;
-    if (rows.length) { const { error: e4 } = await sb.from('itinerario').insert(rows); if (e4) throw e4; }
-    itin = new Map(rows.map(x => [x.personal_id + '|' + x.bloque, x.tarea_id])); renderItin(); toast('✓ Itinerario copiado');
-  } catch (err) { console.error(err); toast('No se pudo copiar: ' + errTxt(err), 8000); }
+const perfilPorEmail = email => { const id = [...registros, ...pallets].find(x => x.autor_email === email); return id ? perf.get(id.user_id) : null; };
+$('e-lista').addEventListener('click', e => {
+  const b = e.target.closest('[data-per]'); if (!b) return;
+  const v = b.dataset.per;
+  if (v.startsWith('e:')) { const email = v.slice(2); formPersona({ id: null, nombre: perfilPorEmail(email) || quien(email), email, activo: true }); }
+  else formPersona(personal.find(p => p.id === Number(v)));
 });
-$('it-personal').addEventListener('click', () => gestionar('personal'));
-$('it-tareas').addEventListener('click', () => gestionar('tareas'));
-function gestionar(tipo) {
-  const esT = tipo === 'tareas', todos = esT ? tareas : personal, list = todos.filter(x => x.activo);
-  abrirModal('<h3>' + (esT ? 'Tareas' : 'Personal') + '</h3><p class="mut">' + (esT ? 'Cambia nombres o colores, quita tareas o agrega nuevas.' : 'Cambia nombres, quita personas o agrega nuevas. Quitar a alguien no borra sus días anteriores.') + '</p><div id="g-list">' +
-    list.map(x => '<div class="mrow" data-id="' + x.id + '"><input type="text" value="' + esc(x.nombre) + '" maxlength="60" aria-label="Nombre">' + (esT ? '<input type="color" value="' + colorOk(x.color) + '" aria-label="Color">' : '') + '<button class="del" type="button" data-quitar="' + x.id + '">Quitar</button></div>').join('') +
-    '</div><div class="mrow"><input type="text" id="g-nuevo" maxlength="60" placeholder="' + (esT ? 'Nueva tarea' : 'Nombre y apellido') + '">' + (esT ? '<input type="color" id="g-col" value="#86aee6" aria-label="Color">' : '') + '<button class="btn" type="button" id="g-add" style="min-height:44px;padding:8px 14px">Agregar</button></div>' +
-    '<div class="acc"><button class="btn" type="button" id="g-ok">Guardar cambios</button><button class="btn s" type="button" id="g-x">Cerrar</button></div>');
-  $('g-x').onclick = cerrarModal;
-  $('g-add').onclick = async () => {
-    const n = $('g-nuevo').value.trim().replace(/\s+/g, ' ');
-    if (n.length < 2) { toast('Escribe un nombre'); return; }
-    const ex = todos.find(x => normTxt(x.nombre) === normTxt(n)), orden = Math.max(0, ...todos.map(x => x.orden || 0)) + 1;
-    const q = ex ? sb.from(tipo).update(esT ? { activo: true, color: $('g-col').value } : { activo: true }).eq('id', ex.id)
-                 : sb.from(tipo).insert(esT ? { nombre: n, color: $('g-col').value, orden } : { nombre: n, orden });
-    const { error } = await q;
-    if (error) { toast('No se pudo agregar: ' + errTxt(error), 8000); return; }
-    await cargarCatalogos(); renderItin(); gestionar(tipo); toast('✓ Agregado');
+function rut6(rut) { const dig = String(rut || '').toUpperCase().replace(/[^0-9K]/g, ''); const cuerpo = dig.slice(0, -1).replace(/K/g, ''); return cuerpo.length >= 6 ? cuerpo.slice(0, 6) : null; }
+function formPersona(p) {
+  const nuevo = !p, a = p ? accesoDe(p.email) : null, esYo = p && p.email && p.email.toLowerCase() === me.email;
+  const v = k => esc(p && p[k] ? String(p[k]).slice(0, k === 'fecha_ingreso' ? 10 : 200) : '');
+  abrirModal('<h3>' + (nuevo ? 'Agregar persona' : esc(p.nombre)) + '</h3><form id="fper" class="stackf">' +
+    '<label for="p-nom">Nombre y apellido</label><input type="text" id="p-nom" maxlength="60" required value="' + v('nombre') + '">' +
+    '<label for="p-cargo">Cargo</label><input type="text" id="p-cargo" maxlength="60" value="' + v('cargo') + '">' +
+    '<label for="p-turno">Turno</label><input type="text" id="p-turno" maxlength="40" placeholder="Ej.: Mañana" value="' + v('turno') + '">' +
+    '<label for="p-tel">Teléfono</label><input type="tel" id="p-tel" maxlength="20" value="' + v('telefono') + '">' +
+    '<label for="p-ing">Fecha de ingreso</label><input type="date" id="p-ing" value="' + v('fecha_ingreso') + '">' +
+    '<h4>Cuenta en la app</h4>' +
+    '<label for="p-mail">Correo</label><input type="email" id="p-mail" maxlength="120" value="' + v('email') + '"' + (a ? ' readonly' : '') + '>' +
+    (a ? '' : '<label for="p-rut">RUT (solo para crear la clave inicial; no se guarda)</label><input type="text" id="p-rut" maxlength="12" placeholder="12.345.678-9" autocomplete="off">') +
+    '<label for="p-rol">Rol</label><select id="p-rol"' + (esYo ? ' disabled' : '') + '>' + Object.entries(ROLES).map(([k, l]) => '<option value="' + k + '"' + ((a ? a.rol : 'trabajador') === k ? ' selected' : '') + '>' + l + '</option>').join('') + '</select>' +
+    (a && !esYo ? '<label class="chk"><input type="checkbox" id="p-act"' + (a.activo ? ' checked' : '') + '> Cuenta activa (puede entrar a la app)</label>' : '') +
+    '<p class="mut">' + (a ? 'Si olvidó su contraseña, restablécela desde Supabase (Authentication → Users).' : 'Si escribes correo y RUT, se crea la cuenta con clave inicial = primeros 6 dígitos del RUT. Al entrar por primera vez deberá cambiarla.') + '</p>' +
+    '<div class="acc"><button class="btn" type="submit">Guardar</button><button class="btn s" type="button" id="p-x">Cancelar</button></div>' +
+    (!nuevo && !esYo ? '<div class="acc">' + (p.id != null ? '<button class="btn s" type="button" id="p-arch">' + (p.activo ? 'Archivar' : 'Reactivar en el personal') + '</button>' : '') + '<button class="btn s red-t" type="button" id="p-del">Eliminar persona</button></div>' : '') +
+    '<p class="err" id="p-err"></p></form>');
+  $('p-x').onclick = cerrarModal;
+  if ($('p-arch')) $('p-arch').onclick = async () => {
+    const { error } = await sb.from('personal').update({ activo: !p.activo }).eq('id', p.id);
+    if (error) { $('p-err').textContent = errTxt(error); return; }
+    p.activo = !p.activo; cerrarModal(); render(); toast(p.activo ? '✓ Reactivado' : '✓ Archivado');
   };
-  $('m-box').querySelectorAll('[data-quitar]').forEach(b => b.onclick = async () => {
-    const x = todos.find(y => y.id === Number(b.dataset.quitar));
-    const ok = await confirmar('¿Quitar "' + x.nombre + '"? Ya no aparecerá en los días nuevos; los días anteriores no cambian.', 'Quitar');
-    if (ok) { const { error } = await sb.from(tipo).update({ activo: false }).eq('id', x.id); if (error) { toast('No se pudo quitar: ' + errTxt(error), 8000); return; } await cargarCatalogos(); renderItin(); }
-    gestionar(tipo);
-  });
-  $('g-ok').onclick = async () => {
-    const cambios = [...$('g-list').querySelectorAll('.mrow')].map(r => {
-      const x = todos.find(y => y.id === Number(r.dataset.id)), ins = r.querySelectorAll('input');
-      return { x, nombre: ins[0].value.trim().replace(/\s+/g, ' '), color: esT ? ins[1].value : null };
-    }).filter(c => c.x && c.nombre.length >= 2 && (c.nombre !== c.x.nombre || (esT && c.color.toLowerCase() !== colorOk(c.x.color).toLowerCase())));
+  if ($('p-del')) $('p-del').onclick = async () => {
+    if (!await confirmar('¿Eliminar a ' + p.nombre + '? Se borran su ficha, sus asignaciones de todos los días y su acceso a la app. La producción que registró se mantiene en el historial. No se puede deshacer.', 'Eliminar')) { formPersona(p); return; }
     try {
-      for (const c of cambios) { const { error } = await sb.from(tipo).update(esT ? { nombre: c.nombre, color: c.color } : { nombre: c.nombre }).eq('id', c.x.id); if (error) throw error; }
-      await cargarCatalogos(); renderItin(); cerrarModal(); toast(cambios.length ? '✓ Cambios guardados' : 'Sin cambios');
-    } catch (err) { toast('No se pudo guardar: ' + errTxt(err), 8000); }
+      if (p.email) { const { error } = await sb.from('accesos').delete().eq('email', p.email.toLowerCase()); if (error) throw error; }
+      if (p.id != null) { const { error } = await sb.from('personal').delete().eq('id', p.id); if (error) throw error; }
+      await cargar(true); toast('✓ Persona eliminada');
+    } catch (err) { toast('No se pudo eliminar: ' + errTxt(err), 8000); }
+  };
+  $('fper').onsubmit = async ev => {
+    ev.preventDefault(); $('p-err').textContent = '';
+    const nom = limpio($('p-nom').value), mail = limpio($('p-mail').value).toLowerCase(), rolSel = $('p-rol').value;
+    if (nom.length < 2) { $('p-err').textContent = 'Escribe el nombre.'; return; }
+    if (mail && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) { $('p-err').textContent = 'El correo no es válido.'; return; }
+    const clave = !a && $('p-rut') ? rut6($('p-rut').value) : null;
+    if (!a && mail && $('p-rut') && $('p-rut').value.trim() && !clave) { $('p-err').textContent = 'El RUT no es válido (revisa que tenga dígito verificador).'; return; }
+    const ficha = { nombre: nom, cargo: limpio($('p-cargo').value) || null, turno: limpio($('p-turno').value) || null, telefono: limpio($('p-tel').value) || null, fecha_ingreso: $('p-ing').value || null, email: mail || null };
+    const btn = ev.submitter || $('fper').querySelector('[type=submit]'); btn.disabled = true;
+    try {
+      let msg = '✓ Guardado';
+      if (p && p.id != null) { const { error } = await sb.from('personal').update(ficha).eq('id', p.id); if (error) throw error; }
+      else { const orden = Math.max(0, ...personal.map(x => x.orden || 0)) + 1; const { error } = await sb.from('personal').insert({ ...ficha, orden }); if (error) throw error; }
+      if (mail) {
+        if (a) {
+          const upd = { rol: esYo ? a.rol : rolSel }; if ($('p-act')) upd.activo = $('p-act').checked;
+          const { error } = await sb.from('accesos').update(upd).eq('email', mail); if (error) throw error;
+        } else {
+          const { error } = await sb.from('accesos').upsert({ email: mail, rol: rolSel, activo: true }, { onConflict: 'email' }); if (error) throw error;
+          if (clave) {
+            const res = await crearCuenta(mail, clave, nom);
+            msg = res === 'creada' ? '✓ Cuenta creada. Clave inicial: primeros 6 dígitos del RUT' : res === 'existe' ? '✓ Acceso activado (la cuenta ya existía; usa su contraseña actual)' : '⚠ Acceso guardado, pero no se pudo crear la cuenta: ' + res;
+          } else msg = '✓ Acceso autorizado. Falta crear la cuenta (escribe el RUT)';
+        }
+      }
+      await cargar(true); cerrarModal(); toast(msg, 7000);
+    } catch (err) { console.error(err); $('p-err').textContent = /duplicate|unique/i.test(errTxt(err)) ? 'Ese correo o nombre ya está registrado en el personal.' : 'No se pudo guardar: ' + errTxt(err); }
+    finally { btn.disabled = false; }
   };
 }
+async function crearCuenta(email, clave, nombre) {
+  // Cliente aparte que no guarda sesión: así el director no se desconecta
+  const tmp = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false, storageKey: 'sb-alta-temporal' } });
+  const { data, error } = await tmp.auth.signUp({ email, password: clave, options: { data: { cambiar_clave: true, nombre } } });
+  if (error) return /already|registered|exists/i.test(errTxt(error)) ? 'existe' : errTxt(error);
+  if (data && data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) return 'existe';
+  if (data && !data.session) return 'creada, pero falta desactivar "Confirm email" en Supabase para que pueda entrar';
+  try { await tmp.auth.signOut(); } catch (e) {}
+  return 'creada';
+}
+
+/* =============================================================
+   EXCEL
+   ============================================================= */
+function bajar(blob, nombre) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
+function cargarXLSX() { return window.XLSX ? Promise.resolve() : new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = ok; s.onerror = ko; document.head.appendChild(s); }); }
+const xlsxBlob = wb => new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+$('xls').addEventListener('click', async () => {
+  const b = $('xls'); b.disabled = true; b.textContent = 'Preparando…';
+  try {
+    await cargarXLSX();
+    const resumen = porDia().reverse().map(d => { const o = { 'Fecha': d.fecha, 'Feriado': (feriadoDe(d.fecha) || {}).nombre || '' }; MAQUINAS.forEach(m => { o[m.nombre + ' pallets completos'] = d.p[m.id].pal; o[m.nombre + ' pallets incompletos'] = d.p[m.id].inc; o[m.nombre + ' ' + m.unidad] = d.p[m.id].uni; }); o['Cajas B'] = d.b; o['Cajas C'] = d.c; o['Cajas D'] = d.d; o['Papel recuperado m²'] = d.rec; return o; });
+    const det = [...visP()].reverse().map(p => ({ 'Fecha': p.fecha, 'Hora': hora(p.creado), 'Máquina': maq(p.maquina).nombre, 'Pedido': p.pedido || '', 'Tipo de papel': p.tipo_papel || '', 'Medida': p.medida || '', 'Unidades': p.unidades, 'Unidad': maq(p.maquina).unidad, 'Tipo': p.completo ? 'Completo' : 'Incompleto', 'Trabajador': nombreDe(p), 'Correo': p.autor_email || '' }));
+    const ped = resumenPedidos().map(x => ({ 'Pedido': x.pedido, 'Máquina': maq(x.maquina).nombre, 'Tipo de papel': x.tipo_papel || '', 'Medida': x.medida || '', 'Inicio': x.ini ? new Date(x.ini).toLocaleString('es-CL') : '', 'Término': x.fin ? new Date(x.fin).toLocaleString('es-CL') : 'En curso', 'Pallets completos': x.r.pal, 'Pallets incompletos': x.r.inc, 'Total': x.r.uni, 'Unidad': maq(x.maquina).unidad }));
+    const pap = [...visR()].sort((a, b) => a.fecha < b.fecha ? -1 : 1).map(r => ({ 'Fecha': r.fecha, 'Trabajador': nombreDe(r), 'Cajas B': r.b, 'Cajas C': r.c, 'Cajas D': r.d, 'Papel recuperado m²': m2(r) }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), 'Resumen diario');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(det), 'Pallets');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(ped), 'Pedidos');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(pap), 'Papel recuperado');
+    bajar(xlsxBlob(wb), 'produccion_' + hoyStr() + '.xlsx');
+  } catch (err) { console.error(err); toast('No se pudo generar el Excel: ' + errTxt(err), 8000); }
+  finally { b.disabled = false; b.textContent = 'Exportar a Excel'; }
+});
 $('it-xls').addEventListener('click', async () => {
   const b = $('it-xls'); b.disabled = true;
   try {
     await cargarXLSX();
     const conDatos = new Set([...itin.keys()].map(k => +k.split('|')[0]));
-    const rows = personal.filter(p => p.activo || conDatos.has(p.id)).map(p => { const o = { 'Personal': p.nombre }; BLOQUES.forEach((bl, i) => { const t = tarea(itin.get(p.id + '|' + i)); o[bl.lab] = t ? t.nombre : ''; }); return o; });
+    const rows = personal.filter(p => p.activo || conDatos.has(p.id)).map(p => { const o = { 'Personal': p.nombre }; BLOQUES.forEach((bl, i) => { const c = celInfo(itin.get(p.id + '|' + i)); o[bl.lab] = c ? c.nombre : ''; }); return o; });
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Itinerario ' + itFecha);
-    bajar(new Blob([XLSX.write(wb, { type: 'array', bookType: 'xlsx' })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'itinerario_' + itFecha + '.xlsx');
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Asignaciones ' + itFecha);
+    bajar(xlsxBlob(wb), 'asignaciones_' + itFecha + '.xlsx');
   } catch (err) { console.error(err); toast('No se pudo generar el Excel: ' + errTxt(err), 8000); }
   finally { b.disabled = false; }
 });
 
-/* ---------- Excel ---------- */
-function bajar(blob, nombre) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nombre; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000); }
-function cargarXLSX() { return window.XLSX ? Promise.resolve() : new Promise((ok, ko) => { const s = document.createElement('script'); s.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; s.onload = ok; s.onerror = ko; document.head.appendChild(s); }); }
-$('xls').addEventListener('click', async () => {
-  const b = $('xls'); b.disabled = true; b.textContent = 'Preparando…';
-  try {
-    await cargarXLSX();
-    const dias = porDia().reverse();
-    const resumen = dias.map(d => { const o = { 'Fecha': d.fecha }; MAQUINAS.forEach(m => { o[m.nombre + ' pallets completos'] = d.p[m.id].pal; o[m.nombre + ' pallets incompletos'] = d.p[m.id].inc; o[m.nombre + ' ' + m.unidad] = d.p[m.id].uni; }); o['Cajas B'] = d.b; o['Cajas C'] = d.c; o['Cajas D'] = d.d; o['Producción cajas m²'] = d.prod; o['Papel recuperado m²'] = d.rec; return o; });
-    const det = [...visP()].reverse().map(p => ({ 'Fecha': p.fecha, 'Hora': hora(p.creado), 'Máquina': maq(p.maquina).nombre, 'Unidades': p.unidades, 'Unidad': maq(p.maquina).unidad, 'Tipo': p.completo ? 'Completo' : 'Incompleto', 'Trabajador': nombreDe(p), 'Correo': p.autor_email || '' }));
-    const dia = [...visR()].sort((a, b) => a.fecha < b.fecha ? -1 : 1).map(r => ({ 'Fecha': r.fecha, 'Trabajador': nombreDe(r), 'Correo': r.autor_email || '', 'Cajas B': r.b, 'Cajas C': r.c, 'Cajas D': r.d, 'Producción m²': prod(r), 'Rollos recuperados B': r.rb, 'Rollos recuperados C': r.rc, 'Rollos recuperados D': r.rd, 'Otros recuperado m²': r.ro, 'Papel recuperado m²': rec(r) }));
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(resumen), 'Resumen diario');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(det), 'Pallets');
-    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dia), 'Cajas y papel');
-    const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
-    bajar(new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), 'produccion_' + hoyStr() + '.xlsx');
-  } catch (err) { console.error(err); toast('No se pudo generar el Excel: ' + errTxt(err), 8000); }
-  finally { b.disabled = false; b.textContent = 'Exportar a Excel'; }
-});
-
-/* ---------- Sesión ---------- */
+/* =============================================================
+   SESIÓN
+   ============================================================= */
 $('flogin').addEventListener('submit', async e => {
   e.preventDefault();
   $('l-err').textContent = ''; $('l-btn').disabled = true;
-  const { error } = await sb.auth.signInWithPassword({ email: $('l-email').value.trim(), password: $('l-pass').value });
+  const { error } = await sb.auth.signInWithPassword({ email: $('l-email').value.trim().toLowerCase(), password: $('l-pass').value });
   $('l-btn').disabled = false;
   if (error) { $('l-err').textContent = 'Correo o contraseña incorrectos.'; return; }
   $('l-pass').value = '';
 });
-$('salir').addEventListener('click', async () => { await sb.auth.signOut(); });
-
 async function entrar(session) {
   const nuevo = session ? session.user : null;
   if ((nuevo && nuevo.id) === (me && me.id)) return;
-  me = nuevo ? { id: nuevo.id, email: (nuevo.email || '').toLowerCase() } : null;
-  registros = []; pallets = []; isDir = false; canItin = false; personal = []; tareas = []; itin = new Map(); ver = ''; perf.clear(); nombreObligatorio = false; cerrarModal();
-  $('salir').hidden = !me;
-  if (!me) { $('yo').textContent = ''; $('barra').hidden = true; estado(''); route(); return; }
-  try { const { data } = await sb.rpc('es_director'); isDir = data === true; } catch (e) { isDir = false; }
-  try { const { data } = await sb.rpc('puede_itinerario'); canItin = data === true; } catch (e) { canItin = false; }
-  itFecha = hoyStr();
-  route(); render(); await cargar(); await cargarItin();
+  me = nuevo ? { id: nuevo.id, email: (nuevo.email || '').toLowerCase(), meta: { ...(nuevo.user_metadata || {}) } } : null;
+  registros = []; pallets = []; ordenes = []; fechas = []; accesos = []; personal = []; tareas = []; itin = new Map(); itinHoy = new Map(); perf.clear();
+  rol = null; isDir = false; canItin = false; ver = ''; nombreObligatorio = false; cerrarModal();
+  if (!me) { $('yo').textContent = ''; estado(''); route(); return; }
+  try { const { data } = await sb.rpc('mi_rol'); rol = ROLES[data] ? data : null; } catch (e) { rol = null; }
+  if (!rol) { $('sa-txt').textContent = 'Tu cuenta (' + me.email + ') no está activa en la app.'; route(); return; }
+  isDir = rol === 'director'; canItin = rol === 'director' || rol === 'supervisor';
+  itFecha = hoyStr(); calMes = itFecha.slice(0, 7);
+  route(); await cargar(); await cargarItin();
+  if (me.meta && me.meta.cambiar_clave) pedirClave(true);
 }
-
 async function start() {
   if (!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY)) { estado('Falta configurar config.js (ver LEEME).', 'err'); return; }
   if (!window.supabase) { estado('No se pudo cargar la conexión. Revisa tu internet y recarga.', 'err'); return; }
@@ -634,8 +1026,8 @@ async function start() {
 start();
 
 /* Mantener al día: al volver a la app y cada 60 s */
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me) { cargar(true); cargarItin(true); } });
-setInterval(() => { if (me && document.visibilityState === 'visible' && !$('modal').classList.contains('on')) { cargar(true); cargarItin(true); } }, 60000);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && me && rol) { cargar(true); cargarItin(); } });
+setInterval(() => { if (me && rol && document.visibilityState === 'visible' && !$('modal').classList.contains('on')) { cargar(true); cargarItin(); } }, 60000);
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
