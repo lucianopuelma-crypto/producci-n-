@@ -7,6 +7,6 @@
 // los datos se guardan solo en ese navegador.
 
 window.APP_CONFIG = {
-  SUPABASE_URL: "",       // ejemplo: "https://abcdefgh.supabase.co"
-  SUPABASE_ANON_KEY: ""   // la clave "anon public" (es pública, no es secreta)
+  SUPABASE_URL: "https://gmssgbwxwbudmlfzqmuh.supabase.co",
+  SUPABASE_ANON_KEY: "sb_publishable_1vd51K6H5oqC9bzmOzhZ8Q_3Rn07dJJ"   // clave pública (publishable)
 };
