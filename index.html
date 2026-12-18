@@ -13,7 +13,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=6">
+<link rel="stylesheet" href="styles.css?v=9">
 </head>
 <body class="out">
 
@@ -64,6 +64,7 @@
  <h3 id="hoy-t">Producción de hoy</h3>
  <div class="kp" id="hoy-kp"></div>
  <a class="btn big" href="#registrar">Registrar producción</a>
+ <button class="btn s" type="button" id="ayuda-btn">¿Cómo se usa esta app?</button>
  <div id="prox"></div>
  <h3>Última actividad</h3>
  <div class="listc" id="ult"></div>
@@ -152,7 +153,7 @@
  <h3>Detalle</h3>
  <div class="tabs" id="h-tabs" role="tablist">
   <button type="button" class="tab on" data-t="pallets">Pallets por día</button>
-  <button type="button" class="tab" data-t="pedidos">Por pedido</button>
+  <button type="button" class="tab" data-t="pedidos">Pedidos</button>
   <button type="button" class="tab" data-t="papel">Papel recuperado</button>
  </div>
  <div class="flt" id="h-flt">
@@ -182,6 +183,13 @@
 <section class="v" id="v-cuenta">
  <h2>Mi cuenta</h2>
  <div class="grp" id="c-datos"></div>
+ <div class="grp tamg">
+  <h4>Tamaño de letra</h4>
+  <div class="tam"><button class="btn s" type="button" id="tam-m" aria-label="Achicar letra">A−</button><span id="tam-t">Grande</span><button class="btn s" type="button" id="tam-p" aria-label="Agrandar letra">A+</button></div>
+ </div>
+ <div class="acc">
+  <button class="btn s" type="button" id="ayuda-btn2">¿Cómo se usa esta app?</button>
+ </div>
  <div class="acc">
   <button class="btn s" type="button" id="c-nombre">Cambiar mi nombre</button>
   <button class="btn s" type="button" id="c-clave">Cambiar contraseña</button>
@@ -203,8 +211,8 @@
 <div id="modal" role="dialog" aria-modal="true"><div id="m-box"></div></div>
 <div id="toast" role="status"></div>
 
-<script src="config.js?v=6"></script>
+<script src="config.js?v=9"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="app.js?v=6"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>
