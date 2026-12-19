@@ -364,3 +364,9 @@ body.trab nav a{flex:0 1 150px}
 .pe-f input[type=number]{width:110px}
 .pe-f input[type=date]{flex:1 1 150px}
 .pe-f .del{margin-left:auto}
+
+/* Vales de ingreso */
+.vrow{display:flex;gap:12px;align-items:center;background:var(--sf);box-shadow:var(--raise-s);border-radius:16px;padding:12px 14px;margin:8px 0}
+.vrow .t{flex:1}
+.vrow .t small{display:block;color:var(--mut)}
+.vrow .btn{flex:none}

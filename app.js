@@ -126,6 +126,7 @@ const feriadoDe = fe => feriadosCL(+fe.slice(0, 4)).find(x => x.fecha === fe);
 /* ---------- Estado ---------- */
 const CFG = window.APP_CONFIG || {};
 let sb = null, me = null, rol = null, isDir = false, canItin = false;
+let vales = [];
 let registros = [], pallets = [], ordenes = [], fechas = [], accesos = [];
 let personal = [], tareas = [], itin = new Map(), itFecha = hoyStr(), itinHoy = new Map();
 const perf = new Map();
@@ -171,18 +172,20 @@ async function cargar(silencioso) {
   if (!me || !rol) return;
   if (!silencioso) estado('Cargando…');
   try {
-    const [r, p, o, fe, pe, ta, pf] = await Promise.all([
+    const [r, p, o, fe, pe, ta, pf, vt] = await Promise.all([
       traer('registros', 'user_id,autor_email,autor_nombre,fecha,b,c,d', 'fecha'),
       traer('pallets', 'id,user_id,autor_email,autor_nombre,maquina,unidades,completo,fecha,creado,orden_id,pedido,tipo_papel,medida', 'creado'),
-      traer('ordenes', 'id,maquina,pedido,tipo_papel,medida,iniciado,iniciado_por,terminado', 'iniciado'),
+      traer('ordenes', 'id,maquina,pedido,tipo_papel,medida,codigo_producto,cliente,m2_unidad,und_caja,iniciado,iniciado_por,terminado', 'iniciado'),
       traer('fechas', 'id,fecha,tipo,titulo,notas', 'fecha', true),
       traer('personal', 'id,nombre,orden,activo,email,cargo,telefono,turno,fecha_ingreso,notas', 'orden', true),
       traer('tareas', 'id,nombre,color,orden,activo', 'orden', true),
-      traer('perfiles', 'user_id,email,nombre', 'user_id', true)
+      traer('perfiles', 'user_id,email,nombre', 'user_id', true),
+      traer('vales', 'id,numero,tipo,fecha,maquina,orden_id,pallet_id,cliente,codigo_producto,pedido,tipo_papel,medida,unidades,m2_unidad,und_caja,total_m2,cortador,creado', 'creado').catch(() => [])
     ]);
     registros = r.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), b: +x.b || 0, c: +x.c || 0, d: +x.d || 0 }));
     pallets = p.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), unidades: +x.unidades || 0 }));
     ordenes = o.map(x => ({ ...x, id: +x.id }));
+    vales = vt.map(normVale);
     fechas = fe.map(x => ({ ...x, id: +x.id, fecha: String(x.fecha).slice(0, 10) }));
     personal = pe.map(x => ({ ...x, id: +x.id }));
     tareas = ta.map(x => ({ ...x, id: +x.id }));
@@ -323,6 +326,10 @@ function formOrden(m) {
     '<label for="o-ped">Código del pedido</label><input type="text" id="o-ped" maxlength="40" required autocomplete="off">' +
     '<label for="o-pap">Tipo de papel</label><input type="text" id="o-pap" maxlength="60" autocomplete="off">' + sug('o-pap', sugerencias(m.id, 'tipo_papel').slice(0, 6)) +
     '<label for="o-med">Medida</label><input type="text" id="o-med" maxlength="40" placeholder="Ej.: 1200 mm" autocomplete="off">' + sug('o-med', sugerencias(m.id, 'medida').slice(0, 6)) +
+    '<label for="o-cod">Código del producto</label><input type="text" id="o-cod" maxlength="40" autocomplete="off">' +
+    '<label for="o-cli">Cliente</label><input type="text" id="o-cli" maxlength="60" value="Stock" autocomplete="off">' + sug('o-cli', ['Stock']) +
+    '<label for="o-m2">m² por rollo</label><input type="number" id="o-m2" min="0" step="0.01" inputmode="decimal">' +
+    '<label for="o-und">Rollos por caja</label><input type="number" id="o-und" min="1" step="1" inputmode="numeric">' +
     '<div class="acc"><button class="btn" type="submit">' + (o ? 'Cambiar pedido' : 'Iniciar') + '</button><button class="btn s" type="button" id="o-x">Cancelar</button></div></form>');
   $('m-box').onclick = ev => { const b = ev.target.closest('[data-sug]'); if (b) $(b.dataset.sug).value = b.dataset.v; };
   $('o-ped').focus(); $('o-x').onclick = cerrarModal;
@@ -330,10 +337,12 @@ function formOrden(m) {
     ev.preventDefault();
     const ped = limpio($('o-ped').value);
     if (!ped) { toast('Escribe el código del pedido'); return; }
+    const cod = limpio($('o-cod').value), cli = limpio($('o-cli').value) || 'Stock', m2 = num($('o-m2').value), und = num($('o-und').value);
+    if (!cod || !m2 || !und) { toast('Completa el código del producto, los m² por rollo y los rollos por caja'); return; }
     try {
       if (o) { const { error } = await sb.from('ordenes').update({ terminado: new Date().toISOString() }).eq('id', o.id); if (error) throw error; o.terminado = new Date().toISOString(); }
-      const row = { maquina: m.id, pedido: ped, tipo_papel: limpio($('o-pap').value) || null, medida: limpio($('o-med').value) || null, iniciado_por: me.email };
-      const { data, error } = await sb.from('ordenes').insert(row).select('id,maquina,pedido,tipo_papel,medida,iniciado,iniciado_por,terminado').single();
+      const row = { maquina: m.id, pedido: ped, tipo_papel: limpio($('o-pap').value) || null, medida: limpio($('o-med').value) || null, iniciado_por: me.email, codigo_producto: cod, cliente: cli, m2_unidad: m2, und_caja: und };
+      const { data, error } = await sb.from('ordenes').insert(row).select('id,maquina,pedido,tipo_papel,medida,codigo_producto,cliente,m2_unidad,und_caja,iniciado,iniciado_por,terminado').single();
       if (error) throw error;
       ordenes.unshift({ ...data, id: +data.id }); cerrarModal(); render(); toast('✓ Pedido ' + ped + ' iniciado en ' + m.nombre);
     } catch (err) {
@@ -367,6 +376,84 @@ function formIncompleto(m) {
     catch (err) { console.error(err); toast('No se pudo guardar: ' + errTxt(err), 8000); }
   };
 }
+/* ---------- Vales de ingreso a bodega ---------- */
+function normVale(x) {
+  return { ...x, id: +x.id, numero: +x.numero, fecha: String(x.fecha).slice(0, 10), orden_id: x.orden_id != null ? +x.orden_id : null, pallet_id: x.pallet_id != null ? +x.pallet_id : null, unidades: +x.unidades || 0, m2_unidad: +x.m2_unidad || 0, und_caja: +x.und_caja || 0, total_m2: +x.total_m2 || 0 };
+}
+const numVale = v => String(v.numero).padStart(4, '0');
+const valeDeOrdenDia = (oid, fe) => vales.find(v => v.tipo === 'dia' && v.orden_id === oid && v.fecha === fe);
+const valeDePallet = pid => vales.find(v => v.tipo === 'pallet' && v.pallet_id === Number(pid));
+function renderVales() {
+  const hoy = hoyStr(), box = $('vales-hoy');
+  if (!isDir) {
+    const hoyV = vales.filter(v => v.fecha === hoy);
+    box.innerHTML = hoyV.length ? hoyV.map(v => '<div class="vrow"><span class="t"><b>Vale N° ' + numVale(v) + ' · ' + esc(maq(v.maquina).nombre) + '</b><small>' + esc(v.pedido ? 'Pedido ' + v.pedido : '') + ' · ' + esc(f(v.unidades)) + ' ' + esc(maq(v.maquina).unidad) + '</small></span><button class="btn s" type="button" data-print="' + v.id + '">Imprimir</button></div>').join('') : '<p class="vacio">Aún no hay vales de hoy.</p>';
+    return;
+  }
+  const filas = [];
+  [...new Set(pallets.filter(p => p.fecha === hoy && p.maquina === 'C2' && p.orden_id != null).map(p => p.orden_id))].forEach(oid => {
+    const o = ordenes.find(x => x.id === oid); if (!o) return;
+    const tot = pallets.filter(p => p.orden_id === oid && p.fecha === hoy).reduce((s, p) => s + p.unidades, 0), v = valeDeOrdenDia(oid, hoy);
+    filas.push('<div class="vrow"><span class="t"><b>Calandra 2 · Pedido ' + esc(o.pedido) + '</b><small>Hoy: ' + f(tot) + ' cajas</small></span>' + (v ? '<button class="btn s" type="button" data-print="' + v.id + '">Imprimir N° ' + numVale(v) + '</button>' : '<button class="btn s" type="button" data-gen-dia="' + oid + '">Generar vale del día</button>') + '</div>');
+  });
+  pallets.filter(p => p.fecha === hoy && p.maquina === 'M' && p.completo).forEach(p => {
+    const v = valeDePallet(p.id), o = ordenes.find(x => x.id === p.orden_id);
+    filas.push('<div class="vrow"><span class="t"><b>Emerson · pallet de ' + f(p.unidades) + ' bobinas</b><small>' + (o ? 'Pedido ' + esc(o.pedido) : 'Sin pedido') + '</small></span>' + (v ? '<button class="btn s" type="button" data-print="' + v.id + '">Imprimir N° ' + numVale(v) + '</button>' : '<button class="btn s" type="button" data-gen-pal="' + p.id + '">Generar vale</button>') + '</div>');
+  });
+  box.innerHTML = filas.length ? filas.join('') : '<p class="vacio">No hay pallets completos hoy para generar vales.</p>';
+}
+$('vales-hoy').addEventListener('click', e => {
+  const g1 = e.target.closest('[data-gen-dia]'), g2 = e.target.closest('[data-gen-pal]'), pr = e.target.closest('[data-print]');
+  if (g1) pedirCortador('dia', +g1.dataset.genDia);
+  if (g2) pedirCortador('pallet', g2.dataset.genPal);
+  if (pr) { const v = vales.find(x => x.id === +pr.dataset.print); if (v) imprimirVale(v); }
+});
+function pedirCortador(tipo, ref) {
+  const hoy = hoyStr();
+  let o, pal = null, unidades;
+  if (tipo === 'dia') { o = ordenes.find(x => x.id === ref); unidades = pallets.filter(p => p.orden_id === ref && p.fecha === hoy).reduce((s, p) => s + p.unidades, 0); }
+  else { pal = pallets.find(p => String(p.id) === String(ref)); o = pal && ordenes.find(x => x.id === pal.orden_id); unidades = pal ? pal.unidades : 0; }
+  if (!o) { toast('Este pallet no está ligado a un pedido'); return; }
+  if (!o.m2_unidad || !o.und_caja) { toast('Al pedido le faltan los m² por rollo y los rollos por caja. Corrígelo en Historial > Pedidos.', 8000); return; }
+  let prev = ''; try { prev = localStorage.getItem('ult_cortador') || ''; } catch (e) {}
+  abrirModal('<h3>' + (tipo === 'dia' ? 'Vale del día · Calandra 2' : 'Vale · Emerson') + '</h3><form id="fcor" class="stackf"><label for="c-nom">Nombre de quien cortó y empaquetó</label><input id="c-nom" value="' + esc(prev) + '" maxlength="80" required autocomplete="off"><div class="acc"><button class="btn" type="submit">Generar vale</button><button class="btn s" type="button" id="c-x">Cancelar</button></div></form>');
+  $('c-x').onclick = cerrarModal; $('c-nom').focus();
+  $('fcor').onsubmit = async ev => {
+    ev.preventDefault();
+    const nom = limpio($('c-nom').value);
+    if (!nom) { toast('Escribe el nombre'); return; }
+    const row = { tipo, fecha: tipo === 'dia' ? hoy : pal.fecha, maquina: o.maquina, orden_id: o.id, pallet_id: tipo === 'pallet' ? pal.id : null, cliente: o.cliente || 'Stock', codigo_producto: o.codigo_producto || null, pedido: o.pedido, tipo_papel: o.tipo_papel || null, medida: o.medida || null, unidades: unidades, m2_unidad: o.m2_unidad, und_caja: o.und_caja, total_m2: unidades * o.m2_unidad * o.und_caja, cortador: nom, creado_por: me.id };
+    try {
+      const { data, error } = await sb.from('vales').insert(row).select('id,numero,tipo,fecha,maquina,orden_id,pallet_id,cliente,codigo_producto,pedido,tipo_papel,medida,unidades,m2_unidad,und_caja,total_m2,cortador,creado').single();
+      if (error) throw error;
+      const v = normVale(data); vales.push(v);
+      try { localStorage.setItem('ult_cortador', nom); } catch (e) {}
+      cerrarModal(); render(); imprimirVale(v); toast('✓ Vale N° ' + numVale(v) + ' generado');
+    } catch (err) {
+      console.error(err);
+      toast(/duplicate|unique/i.test(errTxt(err)) ? 'Ya existe un vale para esto. Actualiza la pantalla.' : 'No se pudo generar: ' + errTxt(err), 8000);
+      cargar(true);
+    }
+  };
+}
+function imprimirVale(v) {
+  const m = maq(v.maquina), w = window.open('', '_blank');
+  if (!w) { toast('Permite las ventanas emergentes para imprimir el vale', 6000); return; }
+  const c = t => esc(t || '—');
+  w.document.write('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vale N° ' + numVale(v) + '</title><style>@page{size:A5 landscape;margin:10mm}body{font-family:Arial,Helvetica,sans-serif;color:#000;margin:14px}h1{display:flex;justify-content:space-between;font-size:22px;margin:0 0 10px}table{border-collapse:collapse;width:100%;margin-bottom:12px}td,th{border:1px solid #000;padding:6px 8px;font-size:14px;text-align:left;vertical-align:top}th{width:24%;background:#eee}.lin th{width:auto;text-align:center}.lin td{height:36px;font-size:16px;font-weight:bold;text-align:center}.firmas td{height:56px;font-size:12px;vertical-align:bottom;width:33%}</style></head><body>' +
+    '<h1><span>VALE DE INGRESO</span><span>N° ' + numVale(v) + '</span></h1>' +
+    '<table><tr><th>Máquina</th><td>' + c(m.nombre) + '</td><th>Fecha</th><td>' + c(fecha(v.fecha)) + '</td></tr>' +
+    '<tr><th>Cliente</th><td>' + c(v.cliente) + '</td><th>OP (pedido)</th><td>' + c(v.pedido) + '</td></tr>' +
+    '<tr><th>Código de producto</th><td colspan="3">' + c(v.codigo_producto) + '</td></tr>' +
+    '<tr><th>Cortador / empaque</th><td colspan="3">' + c(v.cortador) + '</td></tr>' +
+    '<tr><th>Tipo de papel</th><td>' + c(v.tipo_papel) + '</td><th>Medida</th><td>' + c(v.medida) + '</td></tr></table>' +
+    '<table class="lin"><tr><th>N° lote</th><th>Total ' + esc(m.unidad) + '</th><th>m² por unidad</th><th>Cantidad por caja</th><th>Total m²</th><th>Terminado</th></tr>' +
+    '<tr><td></td><td>' + f(v.unidades) + '</td><td>' + f(v.m2_unidad) + '</td><td>' + f(v.und_caja) + '</td><td>' + f(v.total_m2) + '</td><td></td></tr></table>' +
+    '<table class="firmas"><tr><td>Entregado</td><td>Recepción</td><td>Digitado</td></tr></table>' +
+    '<script>window.onload=function(){setTimeout(function(){window.print()},300)};<\/script></body></html>');
+  w.document.close();
+}
+
 function listaPallets(list, conFecha) {
   if (!list.length) return '<p class="vacio">Sin pallets registrados.</p>';
   return '<ul class="items">' + list.map(p => {
@@ -477,6 +564,7 @@ function render() {
 
   /* Registrar */
   renderMaquinas();
+  renderVales();
   const hoyL = (isDir ? visP() : pallets.filter(p => p.user_id === me.id)).filter(p => p.fecha === hoy);
   $('hoy-lista-t').innerHTML = ico('layers') + ' ' + esc(isDir ? 'Pallets anotados hoy (' + quienVe + ')' : 'Tus pallets de hoy');
   $('hoy-lista').innerHTML = listaPallets(hoyL, false) + (isDir ? '' : '<p class="mut">Puedes borrar lo que anotaste hoy. Después, solo el director puede corregir.</p>');
@@ -783,6 +871,10 @@ function abrirEditarPedido(key) {
     '<label for="pe-p">Código del pedido</label><input id="pe-p" value="' + esc(o.pedido) + '" maxlength="40" autocomplete="off">' +
     '<label for="pe-t">Tipo de papel</label><input id="pe-t" value="' + esc(o.tipo_papel || '') + '" maxlength="60" autocomplete="off">' +
     '<label for="pe-m">Medida</label><input id="pe-m" value="' + esc(o.medida || '') + '" maxlength="40" autocomplete="off">' +
+    '<label for="pe-cod">Código del producto</label><input id="pe-cod" value="' + esc(o.codigo_producto || '') + '" maxlength="40" autocomplete="off">' +
+    '<label for="pe-cli">Cliente</label><input id="pe-cli" value="' + esc(o.cliente || 'Stock') + '" maxlength="60" autocomplete="off">' +
+    '<label for="pe-m2">m² por rollo</label><input id="pe-m2" type="number" min="0" step="0.01" inputmode="decimal" value="' + (o.m2_unidad || '') + '">' +
+    '<label for="pe-und">Rollos por caja</label><input id="pe-und" type="number" min="0" step="1" inputmode="numeric" value="' + (o.und_caja || '') + '">' +
     '<h4>Pallets del pedido</h4><p class="mut">Cambia la cantidad o quita un pallet. Pallet completo = ' + cap + ' ' + esc(m.unidad) + '.</p>' + filas +
     '<h4>Agregar pallet</h4><div class="pe-f"><input type="date" id="pe-fa" value="' + hoyStr() + '" aria-label="Fecha del pallet"><input type="number" id="pe-ua" min="1" step="1" inputmode="numeric" value="' + cap + '" aria-label="Unidades nuevas"><span class="mut">' + esc(m.unidad) + '</span></div>' +
     '<div class="acc"><button class="btn" type="submit">Guardar cambios</button><button class="btn s" type="button" id="pe-x">Cancelar</button></div></form>');
@@ -796,6 +888,11 @@ function abrirEditarPedido(key) {
     if (ped !== o.pedido) meta.pedido = ped;
     if (tip !== (o.tipo_papel || null)) meta.tipo_papel = tip;
     if (med !== (o.medida || null)) meta.medida = med;
+    const cod = limpio($('pe-cod').value) || null, cli = limpio($('pe-cli').value) || 'Stock', m2 = num($('pe-m2').value) || null, und = num($('pe-und').value) || null;
+    if (cod !== (o.codigo_producto || null)) meta.codigo_producto = cod;
+    if (cli !== (o.cliente || 'Stock')) meta.cliente = cli;
+    if (m2 !== (o.m2_unidad || null)) meta.m2_unidad = m2;
+    if (und !== (o.und_caja || null)) meta.und_caja = und;
     const cambios = list.filter(p => !borrados.has(p.id)).map(p => ({ p, u: Math.floor(num(document.querySelector('[data-u="' + p.id + '"]').value)) }));
     if (cambios.some(c => c.u < 1)) { toast('Las cantidades deben ser mayores que cero'); return; }
     const nuevo = Math.floor(num($('pe-ua').value)), nFecha = $('pe-fa').value;
