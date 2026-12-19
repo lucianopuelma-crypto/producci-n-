@@ -512,7 +512,7 @@ async function subirFoto(file) {
     const path = me.id + '/avatar.jpg';
     const { error } = await sb.storage.from('avatares').upload(path, blob, { upsert: true, contentType: 'image/jpeg', cacheControl: '60' });
     if (error) throw error;
-    const { error: e2 } = await sb.from('perfiles').upsert({ user_id: me.id, email: me.email, avatar_path: path, actualizado: new Date().toISOString() }, { onConflict: 'user_id' });
+    const { error: e2 } = await sb.from('perfiles').upsert({ user_id: me.id, email: me.email, nombre: (perf.get(me.id) || me.email || 'Usuario').slice(0, 60), avatar_path: path, actualizado: new Date().toISOString() }, { onConflict: 'user_id' });
     if (e2) throw e2;
     perfAv.set(me.id, path); avVer = Date.now();
     render(); toast('✓ Foto actualizada');
