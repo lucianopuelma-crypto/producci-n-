@@ -444,3 +444,9 @@ body.trab nav a{flex:0 1 150px}
 #vale-view .vale-doc table+table{margin-top:0}
 #vale-view .vale-doc td,#vale-view .vale-doc th{white-space:normal}
 .vale-bar{padding-bottom:8px;border-bottom:1px solid #000}
+
+/* v21: bloque "¿Seguir con el mismo pedido?" */
+.seguir{display:grid;gap:6px;background:var(--sf);border-radius:var(--r);padding:14px;margin-bottom:10px;box-shadow:var(--raise)}
+.seguir small{color:var(--mut);font-size:14px}
+.seguir-b{display:flex;gap:10px;flex-wrap:wrap;margin-top:6px}
+.seguir-b .btn{flex:1 1 140px}

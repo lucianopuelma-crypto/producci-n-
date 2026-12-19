@@ -320,13 +320,19 @@ function celebrar(m, txt) {
   if (navigator.vibrate) try { navigator.vibrate(30); } catch (e) {}
 }
 function sugerencias(mid, campo) { return [...new Set(ordenes.filter(o => o.maquina === mid && o[campo]).map(o => o[campo]))].slice(0, 30); }
-function formOrden(m) {
+function formOrden(m, modo) {
   const o = ordenActiva(m.id);
+  const ult = ordenes.filter(x => x.maquina === m.id && x.terminado && (!o || x.id !== o.id)).sort((a, b) => String(b.terminado).localeCompare(String(a.terminado)))[0];
+  if (ult && !modo) {
+    abrirModal('<h3>' + esc(m.nombre) + '</h3><p class="mut">Último pedido: <b>' + esc(ult.pedido) + '</b>' + (ult.codigo_producto ? ' · ' + esc(ult.codigo_producto) : '') + '</p>' +
+      '<div class="acc"><button class="btn" type="button" id="o-cont">Continuar con este pedido</button><button class="btn s" type="button" id="o-nueva">Orden nueva</button></div>');
+    $('o-cont').onclick = () => formOrden(m, 'cont');
+    $('o-nueva').onclick = () => formOrden(m, 'nueva');
+    return;
+  }
   /* Sugerencias como botones de un toque (sin tener que escribir) */
   const sug = (campo, vals) => vals.length ? '<div class="chips">' + vals.map(v => '<button type="button" class="chip" data-sug="' + campo + '" data-v="' + esc(v) + '">' + esc(v) + '</button>').join('') + '</div>' : '';
-  const ult = ordenes.filter(x => x.maquina === m.id && x.terminado && (!o || x.id !== o.id)).sort((a, b) => String(b.terminado).localeCompare(String(a.terminado)))[0];
-  const bloqueCont = ult ? '<div class="vrow"><span class="t"><b>¿Seguir con el mismo pedido?</b><small>Último pedido: ' + esc(ult.pedido) + ' · ' + esc(ult.codigo_producto || '') + '</small></span><span class="acc"><button class="btn s" type="button" id="o-cont">Continuar</button><button class="btn s" type="button" id="o-nueva">Orden nueva</button></div></div>' : '';
-  abrirModal('<h3>' + (o ? 'Cambiar pedido · ' : 'Iniciar producción · ') + esc(m.nombre) + '</h3>' + (o ? '<p class="mut">El pedido ' + esc(o.pedido) + ' quedará terminado.</p>' : '') + bloqueCont + '<form id="ford" class="stackf">' +
+  abrirModal('<h3>' + (o ? 'Cambiar pedido · ' : 'Iniciar producción · ') + esc(m.nombre) + '</h3>' + (o ? '<p class="mut">El pedido ' + esc(o.pedido) + ' quedará terminado.</p>' : '') + '<form id="ford" class="stackf">' +
     '<label for="o-ped">Código del pedido</label><input type="text" id="o-ped" maxlength="40" required autocomplete="off">' +
     '<label for="o-pap">Tipo de papel</label><input type="text" id="o-pap" maxlength="60" autocomplete="off">' + sug('o-pap', sugerencias(m.id, 'tipo_papel').slice(0, 6)) +
     '<label for="o-med">Medida</label><input type="text" id="o-med" maxlength="40" placeholder="Ej.: 1200 mm" autocomplete="off">' + sug('o-med', sugerencias(m.id, 'medida').slice(0, 6)) +
@@ -337,8 +343,7 @@ function formOrden(m) {
     '<div class="acc"><button class="btn" type="submit">' + (o ? 'Cambiar pedido' : 'Iniciar') + '</button><button class="btn s" type="button" id="o-x">Cancelar</button></div></form>');
   $('m-box').onclick = ev => { const b = ev.target.closest('[data-sug]'); if (b) $(b.dataset.sug).value = b.dataset.v; };
   $('o-ped').focus(); $('o-x').onclick = cerrarModal;
-  if (ult && $('o-nueva')) $('o-nueva').onclick = () => { ['o-ped','o-pap','o-med','o-cod','o-m2','o-und'].forEach(id => { if ($(id)) $(id).value = ''; }); if ($('o-cli')) $('o-cli').value = 'Stock'; $('o-ped').focus(); };
-  if (ult && $('o-cont')) $('o-cont').onclick = () => { const set = (id, v) => { if ($(id)) $(id).value = v == null ? '' : v; }; set('o-ped', ult.pedido); set('o-pap', ult.tipo_papel); set('o-med', ult.medida); set('o-cod', ult.codigo_producto); set('o-cli', ult.cliente || 'Stock'); set('o-m2', ult.m2_unidad); set('o-und', ult.und_caja); toast('Datos del pedido ' + ult.pedido + ' cargados. Revisa y pulsa Iniciar.'); };
+  if (modo === 'cont' && ult) { const set = (id, v) => { if ($(id)) $(id).value = v == null ? '' : v; }; set('o-ped', ult.pedido); set('o-pap', ult.tipo_papel); set('o-med', ult.medida); set('o-cod', ult.codigo_producto); set('o-cli', ult.cliente || 'Stock'); set('o-m2', ult.m2_unidad); set('o-und', ult.und_caja); }
   $('ford').onsubmit = async ev => {
     ev.preventDefault();
     const ped = limpio($('o-ped').value);
