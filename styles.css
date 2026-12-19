@@ -390,3 +390,43 @@ body.trab nav a{flex:0 1 150px}
   #vale-view{position:absolute;left:0;top:0;width:100%;height:auto;overflow:visible;padding:0}
   .no-print{display:none!important}
 }
+
+/* Ajustes v12 */
+#ayuda-btn{margin-top:22px}
+#toast.acc-t{width:min(92vw,460px);max-width:92vw;white-space:normal;justify-content:space-between;gap:12px}
+#toast.acc-t span{flex:1;text-align:left;line-height:1.35}
+.tbtn{flex:none}
+#vale-view{touch-action:pan-y}
+.vale-doc{max-width:none}
+.vale-doc table{table-layout:fixed}
+.vale-doc td,.vale-doc th{font-size:12px;padding:3px 4px;overflow-wrap:anywhere}
+.vt2 td{font-size:13px}
+.vt1 th{width:22%}
+@media (max-width:480px){
+  #vale-view{padding:6px}
+  .vale-h{font-size:17px}
+  .vt2 th{font-size:10px}
+}
+
+/* Pantalla de ingreso centrada (computador y celular) */
+#v-login,#v-sinacceso{max-width:440px;margin:0 auto;padding-top:8px}
+#v-login h2,#v-sinacceso h2{text-align:center}
+.login{max-width:none;width:100%;padding:24px}
+.login .btn{width:100%}
+#v-sinacceso .btn{width:100%}
+@media (min-width:900px){
+  #v-login,#v-sinacceso{margin-top:24px}
+}
+
+/* Foto de perfil */
+.avi{overflow:hidden;padding:0;background:var(--sf)}
+.avi img{width:100%;height:100%;object-fit:cover;display:block;border-radius:50%}
+.who a.avi{width:46px;height:46px}
+.av.avi{width:44px;height:44px}
+.av-big{display:inline-flex;align-items:center;justify-content:center;width:110px;height:110px;border-radius:50%;background:var(--teal-t);color:var(--teal);font-weight:800;font-size:34px;box-shadow:var(--raise)}
+.av-big.avi{background:var(--sf)}
+.av-big.avi img{border-radius:50%}
+.fotoc{display:flex;flex-direction:column;align-items:center;gap:12px;margin:12px 0 18px}
+.avi{display:block;width:100%;height:100%}
+
+.itdia{margin:4px 0 8px;font-size:20px;font-weight:800;color:var(--teal)}

@@ -127,12 +127,14 @@ const feriadoDe = fe => feriadosCL(+fe.slice(0, 4)).find(x => x.fecha === fe);
 const CFG = window.APP_CONFIG || {};
 let sb = null, me = null, rol = null, isDir = false, canItin = false;
 let vales = [];
+const perfAv = new Map();
+let avVer = Date.now();
 let registros = [], pallets = [], ordenes = [], fechas = [], accesos = [];
 let personal = [], tareas = [], itin = new Map(), itFecha = hoyStr(), itinHoy = new Map();
 const perf = new Map();
 let ver = '', histTab = 'pallets', gPer = 'dia', calMes = hoyStr().slice(0, 7), nombreObligatorio = false;
 
-function toast(t, ms) { const e = $('toast'); e.textContent = t; e.classList.remove('acc-t'); e.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('on'), ms || 2400); }
+function toast(t, ms) { const e = $('toast'); e.textContent = t; e.classList.remove('acc-t'); e.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => e.classList.remove('on'), ms || 4000); }
 function estado(t, cls) { const e = $('estado'); e.textContent = t || ''; e.className = cls || ''; }
 
 /* ---------- Modal ---------- */
@@ -179,7 +181,7 @@ async function cargar(silencioso) {
       traer('fechas', 'id,fecha,tipo,titulo,notas', 'fecha', true),
       traer('personal', 'id,nombre,orden,activo,email,cargo,telefono,turno,fecha_ingreso,notas', 'orden', true),
       traer('tareas', 'id,nombre,color,orden,activo', 'orden', true),
-      traer('perfiles', 'user_id,email,nombre', 'user_id', true),
+      traer('perfiles', 'user_id,email,nombre,avatar_path', 'user_id', true),
       traer('vales', 'id,numero,tipo,fecha,maquina,orden_id,pallet_id,cliente,codigo_producto,pedido,tipo_papel,medida,unidades,m2_unidad,und_caja,total_m2,cortador,creado', 'creado').catch(() => [])
     ]);
     registros = r.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), b: +x.b || 0, c: +x.c || 0, d: +x.d || 0 }));
@@ -189,7 +191,7 @@ async function cargar(silencioso) {
     fechas = fe.map(x => ({ ...x, id: +x.id, fecha: String(x.fecha).slice(0, 10) }));
     personal = pe.map(x => ({ ...x, id: +x.id }));
     tareas = ta.map(x => ({ ...x, id: +x.id }));
-    perf.clear(); pf.forEach(x => perf.set(x.user_id, x.nombre));
+    perf.clear(); pf.forEach(x => perf.set(x.user_id, x.nombre)); perfAv.clear(); pf.forEach(x => perfAv.set(x.user_id, x.avatar_path || null));
     if (isDir) accesos = await traer('accesos', 'email,rol,activo,creado', 'email', true);
     await cargarItinHoy();
     if (perf.get(me.id)) me.nombre = perf.get(me.id);
@@ -322,26 +324,30 @@ function formOrden(m) {
   const o = ordenActiva(m.id);
   /* Sugerencias como botones de un toque (sin tener que escribir) */
   const sug = (campo, vals) => vals.length ? '<div class="chips">' + vals.map(v => '<button type="button" class="chip" data-sug="' + campo + '" data-v="' + esc(v) + '">' + esc(v) + '</button>').join('') + '</div>' : '';
-  abrirModal('<h3>' + (o ? 'Cambiar pedido · ' : 'Iniciar producción · ') + esc(m.nombre) + '</h3>' + (o ? '<p class="mut">El pedido ' + esc(o.pedido) + ' quedará terminado.</p>' : '') + '<form id="ford" class="stackf">' +
+  const ult = ordenes.filter(x => x.maquina === m.id && x.terminado && (!o || x.id !== o.id)).sort((a, b) => String(b.terminado).localeCompare(String(a.terminado)))[0];
+  const bloqueCont = ult ? '<div class="vrow"><span class="t"><b>¿Seguir con el mismo pedido?</b><small>Último pedido: ' + esc(ult.pedido) + ' · ' + esc(ult.codigo_producto || '') + '</small></span><button class="btn s" type="button" id="o-cont">Continuar</button></div>' : '';
+  abrirModal('<h3>' + (o ? 'Cambiar pedido · ' : 'Iniciar producción · ') + esc(m.nombre) + '</h3>' + (o ? '<p class="mut">El pedido ' + esc(o.pedido) + ' quedará terminado.</p>' : '') + bloqueCont + '<form id="ford" class="stackf">' +
     '<label for="o-ped">Código del pedido</label><input type="text" id="o-ped" maxlength="40" required autocomplete="off">' +
     '<label for="o-pap">Tipo de papel</label><input type="text" id="o-pap" maxlength="60" autocomplete="off">' + sug('o-pap', sugerencias(m.id, 'tipo_papel').slice(0, 6)) +
     '<label for="o-med">Medida</label><input type="text" id="o-med" maxlength="40" placeholder="Ej.: 1200 mm" autocomplete="off">' + sug('o-med', sugerencias(m.id, 'medida').slice(0, 6)) +
     '<label for="o-cod">Código del producto</label><input type="text" id="o-cod" maxlength="40" autocomplete="off">' +
     '<label for="o-cli">Cliente</label><input type="text" id="o-cli" maxlength="60" value="Stock" autocomplete="off">' + sug('o-cli', ['Stock']) +
-    '<label for="o-m2">m² por rollo</label><input type="number" id="o-m2" min="0" step="0.01" inputmode="decimal">' +
-    '<label for="o-und">Rollos por caja</label><input type="number" id="o-und" min="1" step="1" inputmode="numeric">' +
+    '<label for="o-m2">' + (m.id === 'M' ? 'm² por bobina' : 'm² por rollo') + '</label><input type="number" id="o-m2" min="0" step="0.01" inputmode="decimal">' +
+    (m.id === 'M' ? '' : '<label for="o-und">Rollos por caja</label><input type="number" id="o-und" min="1" step="1" inputmode="numeric">') +
     '<div class="acc"><button class="btn" type="submit">' + (o ? 'Cambiar pedido' : 'Iniciar') + '</button><button class="btn s" type="button" id="o-x">Cancelar</button></div></form>');
   $('m-box').onclick = ev => { const b = ev.target.closest('[data-sug]'); if (b) $(b.dataset.sug).value = b.dataset.v; };
   $('o-ped').focus(); $('o-x').onclick = cerrarModal;
+  if (ult && $('o-cont')) $('o-cont').onclick = () => { const set = (id, v) => { if ($(id)) $(id).value = v == null ? '' : v; }; set('o-ped', ult.pedido); set('o-pap', ult.tipo_papel); set('o-med', ult.medida); set('o-cod', ult.codigo_producto); set('o-cli', ult.cliente || 'Stock'); set('o-m2', ult.m2_unidad); set('o-und', ult.und_caja); toast('Datos del pedido ' + ult.pedido + ' cargados. Revisa y pulsa Iniciar.'); };
   $('ford').onsubmit = async ev => {
     ev.preventDefault();
     const ped = limpio($('o-ped').value);
     if (!ped) { toast('Escribe el código del pedido'); return; }
     const cod = limpio($('o-cod').value), cli = limpio($('o-cli').value) || 'Stock', m2 = num($('o-m2').value), und = num($('o-und').value);
-    if (!cod || !m2 || !und) { toast('Completa el código del producto, los m² por rollo y los rollos por caja'); return; }
+    const esM = m.id === 'M';
+    if (!cod || !m2 || (!esM && !und)) { toast(esM ? 'Completa el código del producto y los m² por bobina' : 'Completa el código del producto, los m² por rollo y los rollos por caja'); return; }
     try {
       if (o) { const { error } = await sb.from('ordenes').update({ terminado: new Date().toISOString() }).eq('id', o.id); if (error) throw error; o.terminado = new Date().toISOString(); }
-      const row = { maquina: m.id, pedido: ped, tipo_papel: limpio($('o-pap').value) || null, medida: limpio($('o-med').value) || null, iniciado_por: me.email, codigo_producto: cod, cliente: cli, m2_unidad: m2, und_caja: und };
+      const row = { maquina: m.id, pedido: ped, tipo_papel: limpio($('o-pap').value) || null, medida: limpio($('o-med').value) || null, iniciado_por: me.email, codigo_producto: cod, cliente: cli, m2_unidad: m2, und_caja: esM ? null : und };
       const { data, error } = await sb.from('ordenes').insert(row).select('id,maquina,pedido,tipo_papel,medida,codigo_producto,cliente,m2_unidad,und_caja,iniciado,iniciado_por,terminado').single();
       if (error) throw error;
       ordenes.unshift({ ...data, id: +data.id }); cerrarModal(); render(); toast('✓ Pedido ' + ped + ' iniciado en ' + m.nombre);
@@ -378,7 +384,7 @@ function formIncompleto(m) {
 }
 /* ---------- Vales de ingreso a bodega ---------- */
 function normVale(x) {
-  return { ...x, id: +x.id, numero: +x.numero, fecha: String(x.fecha).slice(0, 10), orden_id: x.orden_id != null ? +x.orden_id : null, pallet_id: x.pallet_id != null ? +x.pallet_id : null, unidades: +x.unidades || 0, m2_unidad: +x.m2_unidad || 0, und_caja: +x.und_caja || 0, total_m2: +x.total_m2 || 0 };
+  return { ...x, id: +x.id, numero: +x.numero, fecha: String(x.fecha).slice(0, 10), orden_id: x.orden_id != null ? +x.orden_id : null, pallet_id: x.pallet_id != null ? +x.pallet_id : null, unidades: +x.unidades || 0, m2_unidad: +x.m2_unidad || 0, und_caja: x.und_caja == null ? null : +x.und_caja, total_m2: +x.total_m2 || 0 };
 }
 const numVale = v => String(v.numero).padStart(4, '0');
 const valeDeOrdenDia = (oid, fe) => vales.find(v => v.tipo === 'dia' && v.orden_id === oid && v.fecha === fe);
@@ -391,10 +397,9 @@ function renderVales() {
     return;
   }
   const filas = [];
-  [...new Set(pallets.filter(p => p.fecha === hoy && p.maquina === 'C2' && p.orden_id != null).map(p => p.orden_id))].forEach(oid => {
-    const o = ordenes.find(x => x.id === oid); if (!o) return;
-    const tot = pallets.filter(p => p.orden_id === oid && p.fecha === hoy).reduce((s, p) => s + p.unidades, 0), v = valeDeOrdenDia(oid, hoy);
-    filas.push('<div class="vrow"><span class="t"><b>Calandra 2 · Pedido ' + esc(o.pedido) + '</b><small>Hoy: ' + f(tot) + ' cajas</small></span>' + (v ? '<button class="btn s" type="button" data-print="' + v.id + '">Imprimir N° ' + numVale(v) + '</button>' : '<button class="btn s" type="button" data-gen-dia="' + oid + '">Generar vale del día</button>') + '</div>');
+  pallets.filter(p => p.fecha === hoy && p.maquina === 'C2' && p.completo && p.orden_id != null).forEach(p => {
+    const v = valeDePallet(p.id), o = ordenes.find(x => x.id === p.orden_id);
+    filas.push('<div class="vrow"><span class="t"><b>Calandra 2 · pallet de ' + f(p.unidades) + ' cajas</b><small>' + (o ? 'Pedido ' + esc(o.pedido) : 'Sin pedido') + '</small></span>' + (v ? '<button class="btn s" type="button" data-print="' + v.id + '">Imprimir N° ' + numVale(v) + '</button>' : '<button class="btn s" type="button" data-gen-pal="' + p.id + '">Generar vale</button>') + '</div>');
   });
   pallets.filter(p => p.fecha === hoy && p.maquina === 'M' && p.completo).forEach(p => {
     const v = valeDePallet(p.id), o = ordenes.find(x => x.id === p.orden_id);
@@ -414,7 +419,7 @@ function pedirCortador(tipo, ref) {
   if (tipo === 'dia') { o = ordenes.find(x => x.id === ref); unidades = pallets.filter(p => p.orden_id === ref && p.fecha === hoy).reduce((s, p) => s + p.unidades, 0); }
   else { pal = pallets.find(p => String(p.id) === String(ref)); o = pal && ordenes.find(x => x.id === pal.orden_id); unidades = pal ? pal.unidades : 0; }
   if (!o) { toast('Este pallet no está ligado a un pedido'); return; }
-  if (!o.m2_unidad || !o.und_caja) { toast('Al pedido le faltan los m² por rollo y los rollos por caja. Corrígelo en Historial > Pedidos.', 8000); return; }
+  if (!o.m2_unidad || (o.maquina !== 'M' && !o.und_caja)) { toast('Al pedido le faltan los m² por rollo y los rollos por caja. Corrígelo en Historial > Pedidos.', 8000); return; }
   let prev = ''; try { prev = localStorage.getItem('ult_cortador') || ''; } catch (e) {}
   abrirModal('<h3>' + (tipo === 'dia' ? 'Vale del día · Calandra 2' : 'Vale · Emerson') + '</h3><form id="fcor" class="stackf"><label for="c-nom">Nombre de quien cortó y empaquetó</label><input id="c-nom" value="' + esc(prev) + '" maxlength="80" required autocomplete="off"><div class="acc"><button class="btn" type="submit">Generar vale</button><button class="btn s" type="button" id="c-x">Cancelar</button></div></form>');
   $('c-x').onclick = cerrarModal; $('c-nom').focus();
@@ -422,7 +427,7 @@ function pedirCortador(tipo, ref) {
     ev.preventDefault();
     const nom = limpio($('c-nom').value);
     if (!nom) { toast('Escribe el nombre'); return; }
-    const row = { tipo, fecha: tipo === 'dia' ? hoy : pal.fecha, maquina: o.maquina, orden_id: o.id, pallet_id: tipo === 'pallet' ? pal.id : null, cliente: o.cliente || 'Stock', codigo_producto: o.codigo_producto || null, pedido: o.pedido, tipo_papel: o.tipo_papel || null, medida: o.medida || null, unidades: unidades, m2_unidad: o.m2_unidad, und_caja: o.und_caja, total_m2: unidades * o.m2_unidad * o.und_caja, cortador: nom, creado_por: me.id };
+    const row = { tipo, fecha: tipo === 'dia' ? hoy : pal.fecha, maquina: o.maquina, orden_id: o.id, pallet_id: tipo === 'pallet' ? pal.id : null, cliente: o.cliente || 'Stock', codigo_producto: o.codigo_producto || null, pedido: o.pedido, tipo_papel: o.tipo_papel || null, medida: o.medida || null, unidades: unidades, m2_unidad: o.m2_unidad, und_caja: o.maquina === 'M' ? null : o.und_caja, total_m2: unidades * o.m2_unidad * (o.maquina === 'M' ? 1 : o.und_caja), cortador: nom, creado_por: me.id };
     try {
       const { data, error } = await sb.from('vales').insert(row).select('id,numero,tipo,fecha,maquina,orden_id,pallet_id,cliente,codigo_producto,pedido,tipo_papel,medida,unidades,m2_unidad,und_caja,total_m2,cortador,creado').single();
       if (error) throw error;
@@ -437,7 +442,7 @@ function pedirCortador(tipo, ref) {
   };
 }
 function imprimirVale(v) {
-  const m = maq(v.maquina), c = t => esc(t || '');
+  const m = maq(v.maquina), esM = v.maquina === 'M', c = t => esc(t || '');
   const filas = Array.from({ length: 18 }, () => '<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('');
   let el = $('vale-view');
   if (!el) { el = document.createElement('div'); el.id = 'vale-view'; document.body.appendChild(el); }
@@ -450,7 +455,7 @@ function imprimirVale(v) {
     '<tr><th>CODIGO</th><td colspan="3">' + c(v.codigo_producto) + '</td></tr>' +
     '<tr><th>TIPO DE PAPEL</th><td>' + c(v.tipo_papel) + '</td><th>MEDIDA</th><td>' + c(v.medida) + '</td></tr></table>' +
     '<table class="vt2"><tr><th>N°LOTE</th><th>TOTAL ' + esc(m.unidad.toUpperCase()) + '</th><th>M2 X UND</th><th>CANT. X CJ/BB</th><th>TOTAL M2/RN/UND</th><th>TERMINADO</th></tr>' +
-    '<tr class="val"><td></td><td>' + f(v.unidades) + '</td><td>' + f(v.m2_unidad) + '</td><td>' + f(v.und_caja) + '</td><td>' + f(v.total_m2) + '</td><td></td></tr>' + filas +
+    '<tr class="val"><td></td><td>' + f(v.unidades) + '</td><td>' + f(v.m2_unidad) + '</td><td>' + (esM ? '—' : f(v.und_caja)) + '</td><td>' + f(v.total_m2) + '</td><td></td></tr>' + filas +
     '<tr class="tot"><td>TOTALES</td><td>' + f(v.unidades) + '</td><td></td><td></td><td>' + f(v.total_m2) + '</td><td></td></tr></table>' +
     '<table class="vt3"><tr><th>ENTREGADO</th><th>RECEPCION</th><th>DIGITADO</th></tr><tr><td></td><td></td><td></td></tr></table>' +
     '</div>';
@@ -479,6 +484,43 @@ async function borrarPallet(id) {
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-del]'); if (b) borrarPallet(b.dataset.del); });
 
+
+/* ---------- Foto de perfil ---------- */
+const avUrl = path => CFG.SUPABASE_URL + '/storage/v1/object/public/avatares/' + path + '?v=' + avVer;
+function avHtml(cls, nombre, email, path) {
+  if (path) return '<span class="' + cls + ' avi"><img src="' + esc(avUrl(path)) + '" alt=""></span>';
+  return '<span class="' + cls + '">' + esc(iniciales(nombre || quien(email))) + '</span>';
+}
+function reducirFoto(file, max) {
+  return new Promise((ok, no) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height)), c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url);
+      c.toBlob(b => b ? ok(b) : no(new Error('No se pudo preparar la foto')), 'image/jpeg', 0.85);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); no(new Error('El archivo no es una imagen válida')); };
+    img.src = url;
+  });
+}
+async function subirFoto(file) {
+  try {
+    toast('Subiendo foto…', 6000);
+    const blob = await reducirFoto(file, 256);
+    const path = me.id + '/avatar.jpg';
+    const { error } = await sb.storage.from('avatares').upload(path, blob, { upsert: true, contentType: 'image/jpeg', cacheControl: '60' });
+    if (error) throw error;
+    const { error: e2 } = await sb.from('perfiles').upsert({ user_id: me.id, email: me.email, avatar_path: path, actualizado: new Date().toISOString() }, { onConflict: 'user_id' });
+    if (e2) throw e2;
+    perfAv.set(me.id, path); avVer = Date.now();
+    render(); toast('✓ Foto actualizada');
+  } catch (err) { console.error(err); toast('No se pudo subir la foto: ' + errTxt(err), 8000); }
+}
+document.addEventListener('click', e => { if (e.target.closest('#c-foto-btn')) $('c-foto-in').click(); });
+$('c-foto-in').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) subirFoto(f); });
+
 /* ---------- Tamaño de letra (se recuerda en este equipo) ---------- */
 const TAMS = [16, 18, 20, 22];
 let tamIdx = (() => { try { const v = +localStorage.getItem('tam'); return TAMS.includes(v) ? TAMS.indexOf(v) : 1; } catch (e) { return 1; } })();
@@ -491,11 +533,15 @@ function cambiarTam(d) { tamIdx = Math.min(TAMS.length - 1, Math.max(0, tamIdx +
 
 /* ---------- Ayuda rápida ---------- */
 const AYUDA = [
-  ['Registrar una producción', 'Toca Registrar. En la máquina, pulsa "1 pallet completo" cada vez que termines uno.'],
-  ['Si el pallet no está completo', 'Toca "Pallet incompleto", escribe la cantidad y guarda.'],
-  ['Cambiar de pedido', 'Toca "Cambiar pedido", escribe el código nuevo y guarda. El anterior queda terminado.'],
-  ['Ver tu asignación', 'En Inicio aparece tu asignación de hoy, con el horario de cada bloque.'],
-  ['¿Se equivocó?', 'Al registrar aparece "Deshacer" por 10 segundos. Después, pide al director que corrija.']
+  ['1. Ver tu asignación', 'En Inicio está tu asignación de hoy, con cada bloque de horario.'],
+  ['2. Iniciar un pedido (una vez por pedido)', 'Ve a Registrar > Iniciar producción. Escribe el código del pedido, el código del producto, el tipo de papel y la medida. En la Calandra 2 pon también los m² por rollo y los rollos por caja. En Emerson pon los m² por bobina.'],
+  ['3. Registrar un pallet completo', 'Toca "1 pallet completo" en la máquina. Arriba aparece un aviso con "Deshacer" por 10 segundos.'],
+  ['4. Registrar un pallet incompleto', 'Toca "Pallet incompleto", escribe cuántas unidades hay, elige la fecha y guarda.'],
+  ['5. Papel recuperado', 'Toca el recuadro "Papel recuperado" en Registrar. Escribe las cajas B, C y D del día y guarda. Si te equivocas, vuelve a guardar: reemplaza lo anterior.'],
+  ['6. Cambiar o terminar un pedido', 'Usa "Cambiar pedido" cuando empiece otro, o "Terminar pedido" cuando ya no hay más. El pedido anterior queda guardado.'],
+  ['7. Calendario', 'En Asignaciones (Calendario) ves los feriados y las fechas importantes.'],
+  ['8. Vales de ingreso (director)', 'Al final del día, en Registrar > Vales de ingreso, toca "Generar vale" en la Calandra 2. En Emerson toca "Generar vale" en cada pallet completo. Escribe el nombre de quien cortó y empaquetó.'],
+  ['¿Te equivocaste?', 'Usa "Deshacer" justo después de registrar. Si pasaron más de 10 segundos, avísale al director para que lo corrija.']
 ];
 function ayuda() {
   abrirModal('<h3>¿Cómo se usa?</h3><div class="ayu">' + AYUDA.map((x, i) => '<div class="ayu-i"><span class="ayu-n">' + (i + 1) + '</span><span><b>' + esc(x[0]) + '</b><small>' + esc(x[1]) + '</small></span></div>').join('') +
@@ -555,7 +601,7 @@ function porDia() {
 function render() {
   if (!me || !rol) return;
   const hoy = hoyStr();
-  $('yo').textContent = iniciales(me.nombre || quien(me.email)); $('yo').title = 'Mi cuenta';
+  $('yo').innerHTML = avHtml('', me.nombre, me.email, perfAv.get(me.id)); $('yo').title = 'Mi cuenta';
   const quienVe = isDir ? (ver ? nombreId(ver) : 'todo el equipo') : '';
   $('hoy-t').innerHTML = ico('layers') + ' Producción de hoy' + (isDir ? ' <span class="mut">· ' + esc(quienVe) + '</span>' : '');
 
@@ -602,7 +648,7 @@ function avisoDia(fe) {
 }
 function renderMiAsig() {
   const yo = miPersonal(), hoy = hoyStr(), ahora = bloqueAhora(hoy), av = avisoDia(hoy);
-  const fila = '<a class="urow" href="#cuenta"><span class="av">' + esc(iniciales(me.nombre || quien(me.email))) + '</span><span><b>' + esc(me.nombre || quien(me.email)) + '</b><span class="badge">' + ROLES[rol] + '</span></span>' + ico('chev', 'chev') + '</a>';
+  const fila = '<a class="urow" href="#cuenta">' + avHtml('av', me.nombre, me.email, perfAv.get(me.id)) + '<span><b>' + esc(me.nombre || quien(me.email)) + '</b><span class="badge">' + ROLES[rol] + '</span></span>' + ico('chev', 'chev') + '</a>';
   if (!yo) { $('mi-asig').innerHTML = fila + av; return; }
   const celdas = BLOQUES.map((b, i) => ({ b, i, c: celInfo(itinHoy.get(yo.id + '|' + i)) }));
   const actual = celdas[ahora] && celdas[ahora].c;
@@ -660,6 +706,7 @@ function celHtml(pid, b) {
 function renderItin() {
   if (!me || !rol) return;
   $('it-fecha').value = itFecha;
+  $('it-dia').textContent = fechaLarga(itFecha);
   $('it-tools').hidden = !canItin; $('it-equipo').hidden = !isDir;
   $('it-aviso').innerHTML = avisoDia(itFecha);
   const conDatos = new Set([...itin.keys()].map(k => +k.split('|')[0]));
@@ -1040,6 +1087,7 @@ function renderStats() {
    ============================================================= */
 function renderCuenta() {
   if (!me || !rol) return;
+  $('c-foto').innerHTML = avHtml('av-big', me.nombre, me.email, perfAv.get(me.id));
   const yo = miPersonal(), dato = (l, v) => v ? '<div class="dato"><small>' + l + '</small>' + esc(v) + '</div>' : '';
   $('c-datos').innerHTML = dato('Nombre', me.nombre || '—') + dato('Correo', me.email) + dato('Rol', ROLES[rol]) +
     (yo ? dato('Cargo', yo.cargo) + dato('Turno', yo.turno) + dato('Teléfono', yo.telefono) + dato('Fecha de ingreso', yo.fecha_ingreso ? fechaLarga(String(yo.fecha_ingreso).slice(0, 10)) + ' ' + String(yo.fecha_ingreso).slice(0, 4) : '') : '');
