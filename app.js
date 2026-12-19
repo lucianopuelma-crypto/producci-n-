@@ -437,21 +437,26 @@ function pedirCortador(tipo, ref) {
   };
 }
 function imprimirVale(v) {
-  const m = maq(v.maquina), w = window.open('', '_blank');
-  if (!w) { toast('Permite las ventanas emergentes para imprimir el vale', 6000); return; }
-  const c = t => esc(t || '—');
-  w.document.write('<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Vale N° ' + numVale(v) + '</title><style>@page{size:A5 landscape;margin:10mm}body{font-family:Arial,Helvetica,sans-serif;color:#000;margin:14px}h1{display:flex;justify-content:space-between;font-size:22px;margin:0 0 10px}table{border-collapse:collapse;width:100%;margin-bottom:12px}td,th{border:1px solid #000;padding:6px 8px;font-size:14px;text-align:left;vertical-align:top}th{width:24%;background:#eee}.lin th{width:auto;text-align:center}.lin td{height:36px;font-size:16px;font-weight:bold;text-align:center}.firmas td{height:56px;font-size:12px;vertical-align:bottom;width:33%}</style></head><body>' +
-    '<h1><span>VALE DE INGRESO</span><span>N° ' + numVale(v) + '</span></h1>' +
-    '<table><tr><th>Máquina</th><td>' + c(m.nombre) + '</td><th>Fecha</th><td>' + c(fecha(v.fecha)) + '</td></tr>' +
-    '<tr><th>Cliente</th><td>' + c(v.cliente) + '</td><th>OP (pedido)</th><td>' + c(v.pedido) + '</td></tr>' +
-    '<tr><th>Código de producto</th><td colspan="3">' + c(v.codigo_producto) + '</td></tr>' +
-    '<tr><th>Cortador / empaque</th><td colspan="3">' + c(v.cortador) + '</td></tr>' +
-    '<tr><th>Tipo de papel</th><td>' + c(v.tipo_papel) + '</td><th>Medida</th><td>' + c(v.medida) + '</td></tr></table>' +
-    '<table class="lin"><tr><th>N° lote</th><th>Total ' + esc(m.unidad) + '</th><th>m² por unidad</th><th>Cantidad por caja</th><th>Total m²</th><th>Terminado</th></tr>' +
-    '<tr><td></td><td>' + f(v.unidades) + '</td><td>' + f(v.m2_unidad) + '</td><td>' + f(v.und_caja) + '</td><td>' + f(v.total_m2) + '</td><td></td></tr></table>' +
-    '<table class="firmas"><tr><td>Entregado</td><td>Recepción</td><td>Digitado</td></tr></table>' +
-    '<script>window.onload=function(){setTimeout(function(){window.print()},300)};<\/script></body></html>');
-  w.document.close();
+  const m = maq(v.maquina), c = t => esc(t || '');
+  const filas = Array.from({ length: 18 }, () => '<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('');
+  let el = $('vale-view');
+  if (!el) { el = document.createElement('div'); el.id = 'vale-view'; document.body.appendChild(el); }
+  el.innerHTML = '<div class="vale-bar no-print"><button class="btn" type="button" id="vale-print">Imprimir o guardar PDF</button><button class="btn s" type="button" id="vale-close">Cerrar</button></div>' +
+    '<div class="vale-doc">' +
+    '<div class="vale-h"><span>VALE DE INGRESO</span><span>N° ' + numVale(v) + '</span></div>' +
+    '<table class="vt1"><tr><th>MAQUINA</th><td>' + c(m.nombre) + '</td><th>FECHA</th><td>' + c(fecha(v.fecha)) + '</td></tr>' +
+    '<tr><th>CLIENTE</th><td>' + c(v.cliente) + '</td><th>NOTA DE VENTA</th><td></td></tr>' +
+    '<tr><th>CORTADOR/EMPAQUE</th><td>' + c(v.cortador) + '</td><th>OP</th><td>' + c(v.pedido) + '</td></tr>' +
+    '<tr><th>CODIGO</th><td colspan="3">' + c(v.codigo_producto) + '</td></tr>' +
+    '<tr><th>TIPO DE PAPEL</th><td>' + c(v.tipo_papel) + '</td><th>MEDIDA</th><td>' + c(v.medida) + '</td></tr></table>' +
+    '<table class="vt2"><tr><th>N°LOTE</th><th>TOTAL ' + esc(m.unidad.toUpperCase()) + '</th><th>M2 X UND</th><th>CANT. X CJ/BB</th><th>TOTAL M2/RN/UND</th><th>TERMINADO</th></tr>' +
+    '<tr class="val"><td></td><td>' + f(v.unidades) + '</td><td>' + f(v.m2_unidad) + '</td><td>' + f(v.und_caja) + '</td><td>' + f(v.total_m2) + '</td><td></td></tr>' + filas +
+    '<tr class="tot"><td>TOTALES</td><td>' + f(v.unidades) + '</td><td></td><td></td><td>' + f(v.total_m2) + '</td><td></td></tr></table>' +
+    '<table class="vt3"><tr><th>ENTREGADO</th><th>RECEPCION</th><th>DIGITADO</th></tr><tr><td></td><td></td><td></td></tr></table>' +
+    '</div>';
+  el.hidden = false; window.scrollTo(0, 0); el.scrollTop = 0;
+  $('vale-print').onclick = () => window.print();
+  $('vale-close').onclick = () => { el.hidden = true; el.innerHTML = ''; };
 }
 
 function listaPallets(list, conFecha) {

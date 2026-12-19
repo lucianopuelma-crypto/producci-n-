@@ -370,3 +370,23 @@ body.trab nav a{flex:0 1 150px}
 .vrow .t{flex:1}
 .vrow .t small{display:block;color:var(--mut)}
 .vrow .btn{flex:none}
+
+/* Vale de ingreso (vista dentro de la app y al imprimir) */
+#vale-view{position:fixed;inset:0;background:#fff;color:#000;z-index:200;overflow:auto;padding:12px;font-family:Arial,Helvetica,sans-serif}
+.vale-bar{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin-bottom:12px;position:sticky;top:0;background:#fff;padding:6px 0}
+.vale-doc{width:100%;max-width:760px;margin:0 auto;border:2px solid #000;padding:6px}
+.vale-h{display:flex;justify-content:space-between;font-size:20px;font-weight:bold;border-bottom:2px solid #000;padding:4px 6px}
+.vale-doc table{width:100%;border-collapse:collapse}
+.vale-doc td,.vale-doc th{border:1px solid #000;padding:4px 6px;font-size:13px;text-align:left}
+.vt1 th{width:20%;background:#f2f2f2;font-size:12px}
+.vt2 th{font-size:11px;text-align:center;background:#f2f2f2}
+.vt2 td{height:26px;text-align:center;font-size:14px;font-weight:bold}
+.vt2 tr.val td{height:32px}
+.vt3 th{font-size:12px;text-align:center}
+.vt3 td{height:56px}
+@media print{
+  @page{size:letter portrait;margin:10mm}
+  body>*:not(#vale-view){display:none!important}
+  #vale-view{position:absolute;left:0;top:0;width:100%;height:auto;overflow:visible;padding:0}
+  .no-print{display:none!important}
+}
