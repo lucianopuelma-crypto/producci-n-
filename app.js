@@ -159,6 +159,56 @@ function nombreId(id) { if (perf.get(id)) return perf.get(id); const x = [...reg
 const puedeEditarP = p => isDir || (p.user_id === me.id && dstr(new Date(p.creado)) === hoyStr());
 
 /* ---------- Carga ---------- */
+let despachos = [], lineas = [], auditoriaRows = [];
+function auditar(tabla, registro, accion, detalle) {
+  if (!sb || !me) return;
+  sb.from('auditoria').insert({ tabla, registro: String(registro ?? ''), accion, detalle: detalle || null }).then(() => {}, () => {});
+}
+function m2Pallet(p) {
+  const o = ordenes.find(z => z.id === p.orden_id); if (!o) return 0;
+  return Math.round(p.unidades * (o.m2_unidad || 0) * (o.maquina === 'M' ? 1 : (o.und_caja || 1)) * 100) / 100;
+}
+function cierreHoy() {
+  const hoy = hoyStr(), ps = pallets.filter(p => p.fecha === hoy);
+  if (!ps.length) return '<div class="seguir"><b>Cierre de hoy</b><small>Aún no hay pallets registrados hoy.</small></div>';
+  const grupos = new Map();
+  ps.forEach(p => { const k = p.maquina + '|' + (p.orden_id || ''); if (!grupos.has(k)) grupos.set(k, { maquina: p.maquina, oid: p.orden_id, pal: 0, uni: 0, m2: 0 }); const g = grupos.get(k); g.pal++; g.uni += p.unidades; g.m2 += m2Pallet(p); });
+  return '<div class="seguir"><b>Cierre de hoy</b><div class="seguir-b" style="display:block">' + [...grupos.values()].map(g => {
+    const o = ordenes.find(z => z.id === g.oid);
+    return '<div>' + esc(maq(g.maquina).nombre) + (o ? ' · Pedido ' + esc(o.pedido) : '') + ': <b>' + g.pal + ' pallet' + (g.pal === 1 ? '' : 's') + '</b> · ' + f(g.uni) + ' ' + esc(maq(g.maquina).unidad) + ' · ' + f(Math.round(g.m2 * 100) / 100) + ' m²</div>';
+  }).join('') + '</div></div>';
+}
+function alertasPedidos() {
+  const hoy = new Date(); const out = [];
+  ordenes.filter(o => !o.terminado).forEach(o => {
+    const ps = pallets.filter(p => p.orden_id === o.id);
+    const ult = ps.length ? ps.map(p => p.fecha).sort().pop() : null;
+    const dias = ult ? Math.floor((hoy - new Date(ult + 'T12:00:00')) / 86400000) : null;
+    if (dias === null || dias >= 3) out.push('<div>Pedido <b>' + esc(o.pedido) + '</b> (' + esc(maq(o.maquina).nombre) + '): ' + (dias === null ? 'sin pallets registrados' : 'sin movimiento hace ' + dias + ' días') + '</div>');
+  });
+  return out.length ? '<div class="aviso-dia"><b>Pedidos sin movimiento</b>' + out.join('') + '</div>' : '';
+}
+function exportarCSV(nombre, cols, filas) {
+  const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+  const txt = '\uFEFF' + [cols.map(q).join(';')].concat(filas.map(r => r.map(q).join(';'))).join('\r\n');
+  const url = URL.createObjectURL(new Blob([txt], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a'); a.href = url; a.download = nombre; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function exportarPedidos() {
+  const rows = resumenPedidos().map(x => { const oid = x.key.startsWith('o') ? +x.key.slice(1) : null, st = oid != null ? stockOrden(oid) : { ent: x.r.uni, sal: 0, queda: x.r.uni };
+    return [x.pedido, maq(x.maquina).nombre, x.tipo_papel || '', x.medida || '', dstr(new Date(x.ini)), x.fin ? 'Terminado' : 'En curso', x.r.pal, x.r.uni, st.sal, st.queda]; });
+  exportarCSV('pedidos.csv', ['Pedido', 'Máquina', 'Tipo de papel', 'Medida', 'Inicio', 'Estado', 'Pallets', 'Total producido', 'Salió', 'En bodega'], rows);
+}
+function exportarPallets() {
+  const rows = pallets.map(p => { const o = ordenes.find(z => z.id === p.orden_id); return [p.fecha, maq(p.maquina).nombre, o ? o.pedido : (p.pedido || ''), o ? (o.codigo_producto || '') : '', p.unidades, p.completo ? 'Completo' : 'Incompleto', m2Pallet(p), p.autor_email || '']; });
+  exportarCSV('pallets.csv', ['Fecha', 'Máquina', 'Pedido', 'Código', 'Unidades', 'Estado', 'm²', 'Registrado por'], rows);
+}
+function stockOrden(oid) {
+  const ent = pallets.filter(p => p.orden_id === oid).reduce((s, p) => s + p.unidades, 0);
+  const sal = lineas.filter(l => l.orden_id === oid).reduce((s, l) => s + l.unidades, 0);
+  return { ent, sal, queda: ent - sal };
+}
 async function traer(tabla, cols, orden, asc) {
   const out = []; let from = 0; const step = 1000;
   for (;;) {
@@ -174,7 +224,7 @@ async function cargar(silencioso) {
   if (!me || !rol) return;
   if (!silencioso) estado('Cargando…');
   try {
-    const [r, p, o, fe, pe, ta, pf, vt] = await Promise.all([
+    const [r, p, o, fe, pe, ta, pf, vt, dsp, dl] = await Promise.all([
       traer('registros', 'user_id,autor_email,autor_nombre,fecha,b,c,d', 'fecha'),
       traer('pallets', 'id,user_id,autor_email,autor_nombre,maquina,unidades,completo,fecha,creado,orden_id,pedido,tipo_papel,medida', 'creado'),
       traer('ordenes', 'id,maquina,pedido,tipo_papel,medida,codigo_producto,cliente,m2_unidad,und_caja,iniciado,iniciado_por,terminado', 'iniciado'),
@@ -182,17 +232,22 @@ async function cargar(silencioso) {
       traer('personal', 'id,nombre,orden,activo,email,cargo,telefono,turno,fecha_ingreso,notas', 'orden', true),
       traer('tareas', 'id,nombre,color,orden,activo', 'orden', true),
       traer('perfiles', 'user_id,email,nombre,avatar_path', 'user_id', true),
-      traer('vales', 'id,numero,tipo,fecha,maquina,orden_id,pallet_id,cliente,codigo_producto,pedido,tipo_papel,medida,unidades,m2_unidad,und_caja,total_m2,cortador,creado', 'creado').catch(() => [])
+      traer('vales', 'id,numero,tipo,fecha,maquina,orden_id,pallet_id,cliente,codigo_producto,pedido,tipo_papel,medida,unidades,m2_unidad,und_caja,total_m2,cortador,creado', 'creado').catch(() => []),
+      traer('despachos', 'id,fecha,orden_id,cliente,camion,creado,creado_email', 'creado').catch(() => []),
+      traer('despacho_lineas', 'id,despacho_id,orden_id,maquina,modo,pallet_id,unidades,m2', 'id').catch(() => [])
     ]);
     registros = r.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), b: +x.b || 0, c: +x.c || 0, d: +x.d || 0 }));
     pallets = p.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), unidades: +x.unidades || 0 }));
     ordenes = o.map(x => ({ ...x, id: +x.id }));
     vales = vt.map(normVale);
+    despachos = dsp.map(x => ({ ...x, id: +x.id, orden_id: +x.orden_id }));
+    lineas = dl.map(x => ({ ...x, id: +x.id, despacho_id: +x.despacho_id, orden_id: +x.orden_id, pallet_id: x.pallet_id == null ? null : +x.pallet_id, unidades: +x.unidades || 0, m2: +x.m2 || 0 }));
     fechas = fe.map(x => ({ ...x, id: +x.id, fecha: String(x.fecha).slice(0, 10) }));
     personal = pe.map(x => ({ ...x, id: +x.id }));
     tareas = ta.map(x => ({ ...x, id: +x.id }));
     perf.clear(); pf.forEach(x => perf.set(x.user_id, x.nombre)); perfAv.clear(); pf.forEach(x => perfAv.set(x.user_id, x.avatar_path || null));
     if (isDir) accesos = await traer('accesos', 'email,rol,activo,creado', 'email', true);
+    auditoriaRows = isDir ? await traer('auditoria', 'creado,email,tabla,registro,accion,detalle', 'creado').catch(() => []) : [];
     await cargarItinHoy();
     if (perf.get(me.id)) me.nombre = perf.get(me.id);
     else await autoNombre();
@@ -449,7 +504,7 @@ function pedirCortador(tipo, ref) {
 }
 function imprimirVale(v) {
   const m = maq(v.maquina), esM = v.maquina === 'M', c = t => esc(t || '');
-  const filas = Array.from({ length: 18 }, () => '<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('');
+  const filas = Array.from({ length: 14 }, () => '<tr><td></td><td></td><td></td><td></td><td></td><td></td></tr>').join('');
   let el = $('vale-view');
   if (!el) { el = document.createElement('div'); el.id = 'vale-view'; document.body.appendChild(el); }
   el.innerHTML = '<div class="vale-bar no-print"><button class="btn" type="button" id="vale-print">Imprimir o guardar PDF</button><button class="btn s" type="button" id="vale-close">Cerrar</button></div>' +
@@ -462,10 +517,11 @@ function imprimirVale(v) {
     '<tr><th>TIPO DE PAPEL</th><td>' + c(v.tipo_papel) + '</td><th>MEDIDA</th><td>' + c(v.medida) + '</td></tr></table>' +
     '<table class="vt2"><tr><th>N°LOTE</th><th>TOTAL ' + esc(m.unidad.toUpperCase()) + '</th><th>M2 X UND</th><th>CANT. X CJ/BB</th><th>TOTAL M2/RN/UND</th><th>TERMINADO</th></tr>' +
     '<tr class="val"><td></td><td>' + f(v.unidades) + '</td><td>' + f(v.m2_unidad) + '</td><td>' + (esM ? '—' : f(v.und_caja)) + '</td><td>' + f(v.total_m2) + '</td><td></td></tr>' + filas +
-    '<tr class="tot"><td>TOTALES</td><td>' + f(v.unidades) + '</td><td></td><td></td><td>' + f(v.total_m2) + '</td><td></td></tr></table>' +
+    '<tr class="tot"><td class="tt">TOTALES</td><td>' + f(v.unidades) + '</td><td></td><td></td><td>' + f(v.total_m2) + '</td><td></td></tr></table>' +
     '<table class="vt3"><tr><th>ENTREGADO</th><th>RECEPCION</th><th>DIGITADO</th></tr><tr><td></td><td></td><td></td></tr></table>' +
     '</div>';
   el.hidden = false; window.scrollTo(0, 0); el.scrollTop = 0;
+  let ultY = 0; el.onscroll = () => { const y = el.scrollTop, bar = el.querySelector('.vale-bar'); if (bar) bar.classList.toggle('oculta', y > ultY && y > 60); ultY = y; };
   $('vale-print').onclick = () => window.print();
   $('vale-close').onclick = () => { el.hidden = true; el.innerHTML = ''; };
 }
@@ -551,15 +607,15 @@ function cambiarTam(d) { tamIdx = Math.min(TAMS.length - 1, Math.max(0, tamIdx +
 
 /* ---------- Ayuda rápida ---------- */
 const AYUDA = [
-  ['1. Ver tu asignación', 'En Inicio está tu asignación de hoy, con cada bloque de horario.'],
-  ['2. Iniciar un pedido (una vez por pedido)', 'Ve a Registrar > Iniciar producción. Escribe el código del pedido, el código del producto, el tipo de papel y la medida. En la Calandra 2 pon también los m² por rollo y los rollos por caja. En Emerson pon los m² por bobina.'],
-  ['3. Registrar un pallet completo', 'Toca "1 pallet completo" en la máquina. Arriba aparece un aviso con "Deshacer" por 10 segundos.'],
-  ['4. Registrar un pallet incompleto', 'Toca "Pallet incompleto", escribe cuántas unidades hay, elige la fecha y guarda.'],
-  ['5. Papel recuperado', 'Toca el recuadro "Papel recuperado" en Registrar. Escribe las cajas B, C y D del día y guarda. Si te equivocas, vuelve a guardar: reemplaza lo anterior.'],
-  ['6. Cambiar o terminar un pedido', 'Usa "Cambiar pedido" cuando empiece otro, o "Terminar pedido" cuando ya no hay más. El pedido anterior queda guardado.'],
-  ['7. Calendario', 'En Asignaciones (Calendario) ves los feriados y las fechas importantes.'],
-  ['8. Vales de ingreso (director)', 'Al final del día, en Registrar > Vales de ingreso, toca "Generar vale" en la Calandra 2. En Emerson toca "Generar vale" en cada pallet completo. Escribe el nombre de quien cortó y empaquetó.'],
-  ['¿Te equivocaste?', 'Usa "Deshacer" justo después de registrar. Si pasaron más de 10 segundos, avísale al director para que lo corrija.']
+  ['1. Mira tu asignación', 'En Inicio ves qué te toca hoy, con cada horario.'],
+  ['2. Empieza un pedido', 'Ve a Registrar y toca "Iniciar producción". Si ya hubo un pedido antes, elige "Continuar" para usar los mismos datos, o "Orden nueva" para empezar en blanco.'],
+  ['3. Pallet completo', 'Toca "1 pallet completo" en la máquina. Sale un aviso con "Deshacer" por 10 segundos.'],
+  ['4. Pallet incompleto', 'Toca "Pallet incompleto", escribe cuántas unidades tiene, pon la fecha y guarda.'],
+  ['5. Papel recuperado', 'Toca el recuadro "Papel recuperado". Escribe las cajas B, C y D del día y guarda. Si te equivocas, vuelve a guardar: reemplaza lo anterior.'],
+  ['6. Cambiar o terminar un pedido', 'Usa "Cambiar pedido" cuando empiece otro. Usa "Terminar pedido" cuando ya no hay más. El pedido anterior queda guardado.'],
+  ['7. Calendario', 'En Calendario ves los feriados y las fechas importantes.'],
+  ['8. Vales de ingreso', 'Al terminar un pallet, sale su vale en Registrar. Toca "Generar vale" y escribe el nombre de quien cortó y empacó.'],
+  ['¿Te equivocaste?', 'Toca "Deshacer" justo después de registrar. Si pasaron más de 10 segundos, avísale al director para que lo corrija.']
 ];
 function ayuda() {
   abrirModal('<h3>¿Cómo se usa?</h3><div class="ayu">' + AYUDA.map((x, i) => '<div class="ayu-i"><span class="ayu-n">' + (i + 1) + '</span><span><b>' + esc(x[0]) + '</b><small>' + esc(x[1]) + '</small></span></div>').join('') +
@@ -916,9 +972,19 @@ function renderHist() {
     $('h-ayuda').textContent = isDir ? 'Pedidos más recientes primero. Toca un pedido para corregirlo.' : 'Totales de tus pallets en cada pedido.';
     const rows = resumenPedidos().filter(x => enMes(dstr(new Date(x.ini))));
     if (!rows.length) { $('hist').innerHTML = '<p class="vacio">Aún no hay pedidos.</p>'; return; }
-    const H = ['Pedido', 'Máquina', 'Tipo de papel', 'Medida', 'Inicio', 'Estado', 'Pallets', 'Total'];
-    $('hist').innerHTML = '<table class="stack"><thead><tr>' + H.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
-      rows.map(x => { const m = maq(x.maquina); return '<tr' + (isDir ? ' class="cl" tabindex="0" data-pedido="' + esc(x.key) + '"' : '') + '><td data-l="Pedido"><b>' + esc(x.pedido) + '</b></td><td data-l="Máquina">' + esc(m.nombre) + '</td><td data-l="Tipo de papel">' + esc(x.tipo_papel || '—') + '</td><td data-l="Medida">' + esc(x.medida || '—') + '</td><td data-l="Inicio">' + esc(fecha(dstr(new Date(x.ini)))) + '</td><td data-l="Estado">' + (x.fin ? 'Terminado' : '<span class="tag M">en curso</span>') + '</td><td data-l="Pallets" class="num">' + x.r.pal + (x.r.inc ? ' + ' + x.r.inc + ' inc.' : '') + '</td><td data-l="Total" class="num"><b>' + f(x.r.uni) + ' ' + esc(m.unidad) + '</b></td></tr>'; }).join('') + '</tbody></table>';
+    const H = ['Pedido', 'Máquina', 'Tipo de papel', 'Medida', 'Inicio', 'Estado', 'Pallets', 'Total', ...(canItin ? ['Salió', 'En bodega'] : [])];
+    $('hist').innerHTML = (canItin ? cierreHoy() + alertasPedidos() + '<div class="acc"><button class="btn" type="button" id="btn-desp">Registrar despacho</button>' + (isDir ? '<button class="btn s" type="button" id="btn-exp-p">Exportar pedidos</button><button class="btn s" type="button" id="btn-exp-pa">Exportar pallets</button>' : '') + '</div>' : '') + '<table class="stack"><thead><tr>' + H.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.map(x => { const m = maq(x.maquina); return '<tr' + (isDir ? ' class="cl" tabindex="0" data-pedido="' + esc(x.key) + '"' : '') + '><td data-l="Pedido"><b>' + esc(x.pedido) + '</b></td><td data-l="Máquina">' + esc(m.nombre) + '</td><td data-l="Tipo de papel">' + esc(x.tipo_papel || '—') + '</td><td data-l="Medida">' + esc(x.medida || '—') + '</td><td data-l="Inicio">' + esc(fecha(dstr(new Date(x.ini)))) + '</td><td data-l="Estado">' + (x.fin ? 'Terminado' : '<span class="tag M">en curso</span>') + '</td><td data-l="Pallets" class="num">' + x.r.pal + (x.r.inc ? ' + ' + x.r.inc + ' inc.' : '') + '</td><td data-l="Total" class="num"><b>' + f(x.r.uni) + ' ' + esc(m.unidad) + '</b></td>' + (canItin ? (() => { const oid = x.key.startsWith('o') ? +x.key.slice(1) : null; const st = oid != null ? stockOrden(oid) : null; return st ? '<td data-l="Salió" class="num">' + f(st.sal) + '</td><td data-l="En bodega" class="num"><b>' + f(st.queda) + '</b></td>' : '<td data-l="Salió">—</td><td data-l="En bodega">—</td>'; })() : '') + '</tr>'; }).join('') + '</tbody></table>';
+    if (canItin && despachos.length) {
+      const ds = [...despachos].sort((a, b) => String(b.creado).localeCompare(String(a.creado))).slice(0, 30);
+      $('hist').innerHTML += '<h3 class="mut">Despachos recientes</h3><table class="stack"><thead><tr><th>Fecha</th><th>Pedido</th><th>Camión o guía</th><th>Líneas</th><th></th></tr></thead><tbody>' +
+        ds.map(d => { const o = ordenes.find(z => z.id === d.orden_id), ls = lineas.filter(l => l.despacho_id === d.id); const uni = ls.reduce((t, l) => t + l.unidades, 0);
+          return '<tr><td data-l="Fecha">' + esc(fecha(d.fecha)) + '</td><td data-l="Pedido">' + esc(o ? o.pedido : '—') + '</td><td data-l="Camión o guía">' + esc(d.camion || '—') + '</td><td data-l="Líneas" class="num">' + ls.length + ' · ' + f(uni) + '</td><td><button class="btn s" type="button" data-borrar-desp="' + d.id + '">Borrar</button></td></tr>'; }).join('') + '</tbody></table>';
+    }
+    if (isDir && auditoriaRows.length) {
+      $('hist').innerHTML += '<h3 class="mut">Registro de cambios</h3><table class="stack"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Acción</th></tr></thead><tbody>' +
+        auditoriaRows.slice(0, 60).map(a => '<tr><td data-l="Cuándo">' + esc(new Date(a.creado).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })) + '</td><td data-l="Quién">' + esc(a.email || '—') + '</td><td data-l="Qué">' + esc(a.tabla + (a.registro ? ' #' + a.registro : '')) + '</td><td data-l="Acción">' + esc(a.accion) + '</td></tr>').join('') + '</tbody></table>';
+    }
   } else {
     $('h-ayuda').textContent = 'Toca uno de tus registros para editarlo.';
     const rs = visR().filter(r => enMes(r.fecha)).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0);
@@ -928,6 +994,82 @@ function renderHist() {
       rs.map(r => '<tr' + (r.user_id === me.id ? ' class="cl" tabindex="0" data-edit="' + esc(r.fecha) + '"' : '') + '><td data-l="Fecha">' + esc(fecha(r.fecha)) + '</td><td data-l="Registrado por">' + esc(nombreDe(r)) + '</td>' +
         '<td data-l="Cajas B" class="num">' + f(r.b) + '</td><td data-l="Cajas C" class="num">' + f(r.c) + '</td><td data-l="Cajas D" class="num">' + f(r.d) + '</td><td data-l="Papel recuperado m²" class="num"><b>' + f(m2(r)) + '</b></td></tr>').join('') + '</tbody></table>';
   }
+}
+/* ---------- Despachos (director y supervisor) ---------- */
+document.addEventListener('click', e => { if (e.target.closest('#btn-desp')) formDespacho(); if (e.target.closest('#btn-exp-p')) exportarPedidos(); if (e.target.closest('#btn-exp-pa')) exportarPallets(); });
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-borrar-desp]'); if (!b) return;
+  const id = +b.dataset.borrarDesp, d = despachos.find(x => x.id === id); if (!d) return;
+  const o = ordenes.find(z => z.id === d.orden_id);
+  if (!await confirmar('¿Borrar el despacho' + (o ? ' del pedido ' + o.pedido : '') + '? No se puede deshacer.', 'Borrar')) return;
+  const { error } = await sb.from('despachos').delete().eq('id', id);
+  if (error) { toast('No se pudo borrar: ' + errTxt(error), 8000); return; }
+  auditar('despachos', id, 'borrar', { pedido: o ? o.pedido : null });
+  toast('✓ Despacho borrado'); cargar(true);
+});
+function formDespacho() {
+  if (!ordenes.length) { toast('Aún no hay pedidos para despachar'); return; }
+  const lin = [{ modo: 'pallet', pallet_id: '', unidades: '' }];
+  const opts = ordenes.map(o => '<option value="' + o.id + '">' + esc(o.pedido + ' · ' + maq(o.maquina).nombre + (o.codigo_producto ? ' · ' + o.codigo_producto : '')) + '</option>').join('');
+  abrirModal('<h3>Registrar despacho</h3><form id="fdes" class="stackf">' +
+    '<label for="d-ord">Pedido</label><select id="d-ord">' + opts + '</select>' +
+    '<label for="d-cam">Camión o guía (opcional)</label><input type="text" id="d-cam" maxlength="60" autocomplete="off">' +
+    '<div id="d-lineas"></div><button class="btn s" type="button" id="d-add">+ Agregar línea</button>' +
+    '<div class="acc"><button class="btn" type="submit">Guardar despacho</button><button class="btn s" type="button" id="d-x">Cancelar</button></div></form>');
+  $('d-x').onclick = cerrarModal;
+  const ordSel = () => ordenes.find(o => o.id === +$('d-ord').value);
+  const disponibles = oid => {
+    const usados = new Set(lineas.filter(l => l.pallet_id != null).map(l => l.pallet_id));
+    return pallets.filter(p => p.orden_id === oid && !usados.has(p.id));
+  };
+  function dibujar() {
+    const oid = +$('d-ord').value, o = ordSel();
+    $('d-lineas').innerHTML = lin.map((l, i) => {
+      const cuerpo = l.modo === 'pallet'
+        ? '<select data-i="' + i + '" data-k="pallet_id">' + '<option value="">Elige un pallet</option>' + disponibles(oid).map(p => '<option value="' + p.id + '"' + (String(l.pallet_id) === String(p.id) ? ' selected' : '') + '>' + esc(fecha(p.fecha)) + ' · ' + f(p.unidades) + ' ' + esc(maq(p.maquina).unidad) + (p.completo ? '' : ' (incompleto)') + '</option>').join('') + '</select>'
+        : '<input type="number" min="1" step="1" inputmode="numeric" placeholder="Cantidad" data-i="' + i + '" data-k="unidades" value="' + esc(l.unidades) + '">';
+      return '<div class="vrow"><span class="t"><select data-i="' + i + '" data-k="modo"><option value="pallet"' + (l.modo === 'pallet' ? ' selected' : '') + '>Por pallet</option><option value="cantidad"' + (l.modo === 'cantidad' ? ' selected' : '') + '>Por cantidad</option></select></span>' + cuerpo + '</div>';
+    }).join('');
+  }
+  $('m-box').onchange = ev => {
+    const t = ev.target, i = +t.dataset.i, k = t.dataset.k;
+    if (k === 'modo') { lin[i].modo = t.value; lin[i].pallet_id = ''; lin[i].unidades = ''; }
+    else if (k === 'pallet_id') lin[i].pallet_id = t.value;
+    else if (k === 'unidades') lin[i].unidades = t.value;
+    dibujar();
+  };
+  $('d-ord').onchange = () => { lin.forEach(l => { l.pallet_id = ''; }); dibujar(); };
+  $('d-add').onclick = () => { lin.push({ modo: 'pallet', pallet_id: '', unidades: '' }); dibujar(); };
+  dibujar();
+  $('fdes').onsubmit = async ev => {
+    ev.preventDefault();
+    const o = ordSel(), oid = o.id, cam = limpio($('d-cam').value) || null, esM = o.maquina === 'M';
+    const filas = [];
+    for (const l of lin) {
+      if (l.modo === 'pallet') {
+        const p = pallets.find(x => String(x.id) === String(l.pallet_id));
+        if (!p) { toast('Elige el pallet de cada línea'); return; }
+        filas.push({ maquina: o.maquina, modo: 'pallet', pallet_id: p.id, unidades: p.unidades });
+      } else {
+        const n = Math.floor(num(l.unidades));
+        if (!n || n <= 0) { toast('Escribe la cantidad de cada línea'); return; }
+        filas.push({ maquina: o.maquina, modo: 'cantidad', pallet_id: null, unidades: n });
+      }
+    }
+    if (!filas.length) { toast('Agrega al menos una línea'); return; }
+    filas.forEach(x => { x.m2 = Math.round(x.unidades * (o.m2_unidad || 0) * (esM ? 1 : (o.und_caja || 1)) * 100) / 100; x.orden_id = oid; });
+    try {
+      const { data, error } = await sb.from('despachos').insert({ orden_id: oid, cliente: o.cliente || 'Stock', camion: cam }).select('id').single();
+      if (error) throw error;
+      const { error: e2 } = await sb.from('despacho_lineas').insert(filas.map(x => ({ ...x, despacho_id: data.id })));
+      if (e2) throw e2;
+      auditar('despachos', data.id, 'crear', { pedido: o.pedido, lineas: filas.length });
+      cerrarModal(); toast('✓ Despacho guardado'); cargar(true);
+    } catch (err) {
+      console.error(err);
+      toast('No se pudo guardar el despacho: ' + errTxt(err), 8000);
+    }
+  };
 }
 /* ---------- Editor de pedido (solo director) ---------- */
 function abrirEditarPedido(key) {
