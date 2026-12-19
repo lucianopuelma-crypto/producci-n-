@@ -430,3 +430,17 @@ body.trab nav a{flex:0 1 150px}
 .avi{display:block;width:100%;height:100%}
 
 .itdia{margin:4px 0 8px;font-size:20px;font-weight:800;color:var(--teal)}
+
+/* v20: foto circular en todos lados */
+.avi{border-radius:50%}
+.av-big.avi{border-radius:50%}
+/* v20: login más abajo en el computador */
+@media (min-width:700px){ #v-login,#v-sinacceso{margin-top:56px} }
+/* v20: vale limpio: sin bordes redondeados, sombras ni fondos de tarjeta */
+#vale-view *{border-radius:0!important;box-shadow:none!important;text-shadow:none!important}
+#vale-view .vale-doc td,#vale-view .vale-doc th{background:#fff!important;color:#000!important}
+#vale-view .vale-doc th{background:#f2f2f2!important}
+#vale-view .vale-doc tr:first-child td{background:#fff!important}
+#vale-view .vale-doc table+table{margin-top:0}
+#vale-view .vale-doc td,#vale-view .vale-doc th{white-space:normal}
+.vale-bar{padding-bottom:8px;border-bottom:1px solid #000}

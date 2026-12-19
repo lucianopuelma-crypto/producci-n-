@@ -325,7 +325,7 @@ function formOrden(m) {
   /* Sugerencias como botones de un toque (sin tener que escribir) */
   const sug = (campo, vals) => vals.length ? '<div class="chips">' + vals.map(v => '<button type="button" class="chip" data-sug="' + campo + '" data-v="' + esc(v) + '">' + esc(v) + '</button>').join('') + '</div>' : '';
   const ult = ordenes.filter(x => x.maquina === m.id && x.terminado && (!o || x.id !== o.id)).sort((a, b) => String(b.terminado).localeCompare(String(a.terminado)))[0];
-  const bloqueCont = ult ? '<div class="vrow"><span class="t"><b>¿Seguir con el mismo pedido?</b><small>Último pedido: ' + esc(ult.pedido) + ' · ' + esc(ult.codigo_producto || '') + '</small></span><button class="btn s" type="button" id="o-cont">Continuar</button></div>' : '';
+  const bloqueCont = ult ? '<div class="vrow"><span class="t"><b>¿Seguir con el mismo pedido?</b><small>Último pedido: ' + esc(ult.pedido) + ' · ' + esc(ult.codigo_producto || '') + '</small></span><span class="acc"><button class="btn s" type="button" id="o-cont">Continuar</button><button class="btn s" type="button" id="o-nueva">Orden nueva</button></div></div>' : '';
   abrirModal('<h3>' + (o ? 'Cambiar pedido · ' : 'Iniciar producción · ') + esc(m.nombre) + '</h3>' + (o ? '<p class="mut">El pedido ' + esc(o.pedido) + ' quedará terminado.</p>' : '') + bloqueCont + '<form id="ford" class="stackf">' +
     '<label for="o-ped">Código del pedido</label><input type="text" id="o-ped" maxlength="40" required autocomplete="off">' +
     '<label for="o-pap">Tipo de papel</label><input type="text" id="o-pap" maxlength="60" autocomplete="off">' + sug('o-pap', sugerencias(m.id, 'tipo_papel').slice(0, 6)) +
@@ -337,13 +337,14 @@ function formOrden(m) {
     '<div class="acc"><button class="btn" type="submit">' + (o ? 'Cambiar pedido' : 'Iniciar') + '</button><button class="btn s" type="button" id="o-x">Cancelar</button></div></form>');
   $('m-box').onclick = ev => { const b = ev.target.closest('[data-sug]'); if (b) $(b.dataset.sug).value = b.dataset.v; };
   $('o-ped').focus(); $('o-x').onclick = cerrarModal;
+  if (ult && $('o-nueva')) $('o-nueva').onclick = () => { ['o-ped','o-pap','o-med','o-cod','o-m2','o-und'].forEach(id => { if ($(id)) $(id).value = ''; }); if ($('o-cli')) $('o-cli').value = 'Stock'; $('o-ped').focus(); };
   if (ult && $('o-cont')) $('o-cont').onclick = () => { const set = (id, v) => { if ($(id)) $(id).value = v == null ? '' : v; }; set('o-ped', ult.pedido); set('o-pap', ult.tipo_papel); set('o-med', ult.medida); set('o-cod', ult.codigo_producto); set('o-cli', ult.cliente || 'Stock'); set('o-m2', ult.m2_unidad); set('o-und', ult.und_caja); toast('Datos del pedido ' + ult.pedido + ' cargados. Revisa y pulsa Iniciar.'); };
   $('ford').onsubmit = async ev => {
     ev.preventDefault();
     const ped = limpio($('o-ped').value);
     if (!ped) { toast('Escribe el código del pedido'); return; }
-    const cod = limpio($('o-cod').value), cli = limpio($('o-cli').value) || 'Stock', m2 = num($('o-m2').value), und = num($('o-und').value);
     const esM = m.id === 'M';
+    const cod = limpio($('o-cod').value), cli = limpio($('o-cli').value) || 'Stock', m2 = num($('o-m2').value), und = esM ? 0 : num(($('o-und') || {}).value);
     if (!cod || !m2 || (!esM && !und)) { toast(esM ? 'Completa el código del producto y los m² por bobina' : 'Completa el código del producto, los m² por rollo y los rollos por caja'); return; }
     try {
       if (o) { const { error } = await sb.from('ordenes').update({ terminado: new Date().toISOString() }).eq('id', o.id); if (error) throw error; o.terminado = new Date().toISOString(); }
@@ -519,6 +520,18 @@ async function subirFoto(file) {
   } catch (err) { console.error(err); toast('No se pudo subir la foto: ' + errTxt(err), 8000); }
 }
 document.addEventListener('click', e => { if (e.target.closest('#c-foto-btn')) $('c-foto-in').click(); });
+async function quitarFoto() {
+  if (!await confirmar('¿Quitar tu foto de perfil? Volverás a ver tus iniciales.', 'Quitar')) return;
+  try {
+    const { error: e1 } = await sb.storage.from('avatares').remove([me.id + '/avatar.jpg']);
+    if (e1) throw e1;
+    const { error: e2 } = await sb.from('perfiles').upsert({ user_id: me.id, email: me.email, nombre: (perf.get(me.id) || me.email || 'Usuario').slice(0, 60), avatar_path: null, actualizado: new Date().toISOString() }, { onConflict: 'user_id' });
+    if (e2) throw e2;
+    perfAv.set(me.id, null); avVer = Date.now();
+    render(); toast('✓ Foto quitada');
+  } catch (err) { console.error(err); toast('No se pudo quitar la foto: ' + errTxt(err), 8000); }
+}
+document.addEventListener('click', e => { if (e.target.closest('#c-foto-quitar')) quitarFoto(); });
 $('c-foto-in').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) subirFoto(f); });
 
 /* ---------- Tamaño de letra (se recuerda en este equipo) ---------- */
@@ -1088,6 +1101,7 @@ function renderStats() {
 function renderCuenta() {
   if (!me || !rol) return;
   $('c-foto').innerHTML = avHtml('av-big', me.nombre, me.email, perfAv.get(me.id));
+  $('c-foto-quitar').hidden = !perfAv.get(me.id);
   const yo = miPersonal(), dato = (l, v) => v ? '<div class="dato"><small>' + l + '</small>' + esc(v) + '</div>' : '';
   $('c-datos').innerHTML = dato('Nombre', me.nombre || '—') + dato('Correo', me.email) + dato('Rol', ROLES[rol]) +
     (yo ? dato('Cargo', yo.cargo) + dato('Turno', yo.turno) + dato('Teléfono', yo.telefono) + dato('Fecha de ingreso', yo.fecha_ingreso ? fechaLarga(String(yo.fecha_ingreso).slice(0, 10)) + ' ' + String(yo.fecha_ingreso).slice(0, 4) : '') : '');
