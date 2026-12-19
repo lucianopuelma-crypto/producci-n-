@@ -274,7 +274,7 @@ function llenarFiltro() {
 $('ver').addEventListener('change', e => { ver = e.target.value; render(); });
 
 /* ---------- Navegación ---------- */
-const VIEWS = ['inicio', 'registrar', 'papel', 'asignaciones', 'historial', 'estadisticas', 'cuenta', 'equipo'];
+const VIEWS = ['inicio', 'registrar', 'papel', 'asignaciones', 'historial', 'estadisticas', 'cuenta', 'equipo', 'stock'];
 const SECS = ['login', 'sinacceso', ...VIEWS];
 function show(id) { SECS.forEach(x => $('v-' + x).classList.toggle('on', x === id)); }
 function route() {
@@ -286,7 +286,8 @@ function route() {
   if (!VIEWS.includes(v) || (v === 'equipo' && !isDir)) v = 'inicio';
   /* Vista simple: el trabajador no necesita historial, estadísticas ni la grilla (ya ve su asignación en Inicio) */
   document.body.classList.toggle('trab', rol === 'trabajador');
-  if (rol === 'trabajador' && ['historial', 'estadisticas'].includes(v)) v = 'inicio';
+  if (rol === 'trabajador' && ['historial', 'estadisticas', 'stock'].includes(v)) v = 'inicio';
+  if (v === 'stock' && !canItin) v = 'inicio';
   /* Trabajador: en Asignaciones solo ve el calendario (feriados y fechas), no la grilla */
   const esTrab = rol === 'trabajador';
   document.querySelector('nav a[data-v="asignaciones"]').lastChild.textContent = esTrab ? 'Calendario' : 'Asignaciones';
@@ -517,11 +518,11 @@ function imprimirVale(v) {
     '<tr><th>TIPO DE PAPEL</th><td>' + c(v.tipo_papel) + '</td><th>MEDIDA</th><td>' + c(v.medida) + '</td></tr></table>' +
     '<table class="vt2"><tr><th>N°LOTE</th><th>TOTAL ' + esc(m.unidad.toUpperCase()) + '</th><th>M2 X UND</th><th>CANT. X CJ/BB</th><th>TOTAL M2/RN/UND</th><th>TERMINADO</th></tr>' +
     '<tr class="val"><td></td><td>' + f(v.unidades) + '</td><td>' + f(v.m2_unidad) + '</td><td>' + (esM ? '—' : f(v.und_caja)) + '</td><td>' + f(v.total_m2) + '</td><td></td></tr>' + filas +
-    '<tr class="tot"><td class="tt">TOTALES</td><td>' + f(v.unidades) + '</td><td></td><td></td><td>' + f(v.total_m2) + '</td><td></td></tr></table>' +
+    '</table><div class="vtot-d"><b>TOTALES:</b> ' + f(v.unidades) + ' ' + esc(m.unidad) + ' · ' + f(v.total_m2) + ' m²</div>' +
     '<table class="vt3"><tr><th>ENTREGADO</th><th>RECEPCION</th><th>DIGITADO</th></tr><tr><td></td><td></td><td></td></tr></table>' +
     '</div>';
   el.hidden = false; window.scrollTo(0, 0); el.scrollTop = 0;
-  let ultY = 0; el.onscroll = () => { const y = el.scrollTop, bar = el.querySelector('.vale-bar'); if (bar) bar.classList.toggle('oculta', y > ultY && y > 60); ultY = y; };
+  let ultY = 0; el.onscroll = () => { const y = el.scrollTop, bar = el.querySelector('.vale-bar'), d = y - ultY; if (bar && Math.abs(d) > 8) { bar.classList.toggle('oculta', d > 0 && y > 60); ultY = y; } else if (!bar) ultY = y; };
   $('vale-print').onclick = () => window.print();
   $('vale-close').onclick = () => { el.hidden = true; el.innerHTML = ''; };
 }
@@ -694,7 +695,7 @@ function render() {
   $('hoy-lista-t').innerHTML = ico('layers') + ' ' + esc(isDir ? 'Pallets anotados hoy (' + quienVe + ')' : 'Tus pallets de hoy');
   $('hoy-lista').innerHTML = listaPallets(hoyL, false) + (isDir ? '' : '<p class="mut">Puedes borrar lo que anotaste hoy. Después, solo el director puede corregir.</p>');
 
-  renderHist(); renderStats(); renderGraf(); renderItin(); renderCal();
+  renderHist(); renderStock(); renderStats(); renderGraf(); renderItin(); renderCal();
   if ($('v-equipo').classList.contains('on')) renderEquipo();
   if ($('v-cuenta').classList.contains('on')) renderCuenta();
 }
@@ -972,19 +973,9 @@ function renderHist() {
     $('h-ayuda').textContent = isDir ? 'Pedidos más recientes primero. Toca un pedido para corregirlo.' : 'Totales de tus pallets en cada pedido.';
     const rows = resumenPedidos().filter(x => enMes(dstr(new Date(x.ini))));
     if (!rows.length) { $('hist').innerHTML = '<p class="vacio">Aún no hay pedidos.</p>'; return; }
-    const H = ['Pedido', 'Máquina', 'Tipo de papel', 'Medida', 'Inicio', 'Estado', 'Pallets', 'Total', ...(canItin ? ['Salió', 'En bodega'] : [])];
-    $('hist').innerHTML = (canItin ? cierreHoy() + alertasPedidos() + '<div class="acc"><button class="btn" type="button" id="btn-desp">Registrar despacho</button>' + (isDir ? '<button class="btn s" type="button" id="btn-exp-p">Exportar pedidos</button><button class="btn s" type="button" id="btn-exp-pa">Exportar pallets</button>' : '') + '</div>' : '') + '<table class="stack"><thead><tr>' + H.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
-      rows.map(x => { const m = maq(x.maquina); return '<tr' + (isDir ? ' class="cl" tabindex="0" data-pedido="' + esc(x.key) + '"' : '') + '><td data-l="Pedido"><b>' + esc(x.pedido) + '</b></td><td data-l="Máquina">' + esc(m.nombre) + '</td><td data-l="Tipo de papel">' + esc(x.tipo_papel || '—') + '</td><td data-l="Medida">' + esc(x.medida || '—') + '</td><td data-l="Inicio">' + esc(fecha(dstr(new Date(x.ini)))) + '</td><td data-l="Estado">' + (x.fin ? 'Terminado' : '<span class="tag M">en curso</span>') + '</td><td data-l="Pallets" class="num">' + x.r.pal + (x.r.inc ? ' + ' + x.r.inc + ' inc.' : '') + '</td><td data-l="Total" class="num"><b>' + f(x.r.uni) + ' ' + esc(m.unidad) + '</b></td>' + (canItin ? (() => { const oid = x.key.startsWith('o') ? +x.key.slice(1) : null; const st = oid != null ? stockOrden(oid) : null; return st ? '<td data-l="Salió" class="num">' + f(st.sal) + '</td><td data-l="En bodega" class="num"><b>' + f(st.queda) + '</b></td>' : '<td data-l="Salió">—</td><td data-l="En bodega">—</td>'; })() : '') + '</tr>'; }).join('') + '</tbody></table>';
-    if (canItin && despachos.length) {
-      const ds = [...despachos].sort((a, b) => String(b.creado).localeCompare(String(a.creado))).slice(0, 30);
-      $('hist').innerHTML += '<h3 class="mut">Despachos recientes</h3><table class="stack"><thead><tr><th>Fecha</th><th>Pedido</th><th>Camión o guía</th><th>Líneas</th><th></th></tr></thead><tbody>' +
-        ds.map(d => { const o = ordenes.find(z => z.id === d.orden_id), ls = lineas.filter(l => l.despacho_id === d.id); const uni = ls.reduce((t, l) => t + l.unidades, 0);
-          return '<tr><td data-l="Fecha">' + esc(fecha(d.fecha)) + '</td><td data-l="Pedido">' + esc(o ? o.pedido : '—') + '</td><td data-l="Camión o guía">' + esc(d.camion || '—') + '</td><td data-l="Líneas" class="num">' + ls.length + ' · ' + f(uni) + '</td><td><button class="btn s" type="button" data-borrar-desp="' + d.id + '">Borrar</button></td></tr>'; }).join('') + '</tbody></table>';
-    }
-    if (isDir && auditoriaRows.length) {
-      $('hist').innerHTML += '<h3 class="mut">Registro de cambios</h3><table class="stack"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Acción</th></tr></thead><tbody>' +
-        auditoriaRows.slice(0, 60).map(a => '<tr><td data-l="Cuándo">' + esc(new Date(a.creado).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })) + '</td><td data-l="Quién">' + esc(a.email || '—') + '</td><td data-l="Qué">' + esc(a.tabla + (a.registro ? ' #' + a.registro : '')) + '</td><td data-l="Acción">' + esc(a.accion) + '</td></tr>').join('') + '</tbody></table>';
-    }
+    const H = ['Pedido', 'Máquina', 'Tipo de papel', 'Medida', 'Inicio', 'Estado', 'Pallets', 'Total'];
+    $('hist').innerHTML = '<table class="stack"><thead><tr>' + H.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+      rows.map(x => { const m = maq(x.maquina); return '<tr' + (isDir ? ' class="cl" tabindex="0" data-pedido="' + esc(x.key) + '"' : '') + '><td data-l="Pedido"><b>' + esc(x.pedido) + '</b></td><td data-l="Máquina">' + esc(m.nombre) + '</td><td data-l="Tipo de papel">' + esc(x.tipo_papel || '—') + '</td><td data-l="Medida">' + esc(x.medida || '—') + '</td><td data-l="Inicio">' + esc(fecha(dstr(new Date(x.ini)))) + '</td><td data-l="Estado">' + (x.fin ? 'Terminado' : '<span class="tag M">en curso</span>') + '</td><td data-l="Pallets" class="num">' + x.r.pal + (x.r.inc ? ' + ' + x.r.inc + ' inc.' : '') + '</td><td data-l="Total" class="num"><b>' + f(x.r.uni) + ' ' + esc(m.unidad) + '</b></td></tr>'; }).join('') + '</tbody></table>';
   } else {
     $('h-ayuda').textContent = 'Toca uno de tus registros para editarlo.';
     const rs = visR().filter(r => enMes(r.fecha)).sort((a, b) => a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0);
@@ -1013,6 +1004,7 @@ function formDespacho() {
   const opts = ordenes.map(o => '<option value="' + o.id + '">' + esc(o.pedido + ' · ' + maq(o.maquina).nombre + (o.codigo_producto ? ' · ' + o.codigo_producto : '')) + '</option>').join('');
   abrirModal('<h3>Registrar despacho</h3><form id="fdes" class="stackf">' +
     '<label for="d-ord">Pedido</label><select id="d-ord">' + opts + '</select>' +
+    '<label for="d-dest">Destino (a dónde va)</label><input type="text" id="d-dest" maxlength="60" autocomplete="off" placeholder="Ej.: cliente o bodega">' +
     '<label for="d-cam">Camión o guía (opcional)</label><input type="text" id="d-cam" maxlength="60" autocomplete="off">' +
     '<div id="d-lineas"></div><button class="btn s" type="button" id="d-add">+ Agregar línea</button>' +
     '<div class="acc"><button class="btn" type="submit">Guardar despacho</button><button class="btn s" type="button" id="d-x">Cancelar</button></div></form>');
@@ -1028,7 +1020,7 @@ function formDespacho() {
       const cuerpo = l.modo === 'pallet'
         ? '<select data-i="' + i + '" data-k="pallet_id">' + '<option value="">Elige un pallet</option>' + disponibles(oid).map(p => '<option value="' + p.id + '"' + (String(l.pallet_id) === String(p.id) ? ' selected' : '') + '>' + esc(fecha(p.fecha)) + ' · ' + f(p.unidades) + ' ' + esc(maq(p.maquina).unidad) + (p.completo ? '' : ' (incompleto)') + '</option>').join('') + '</select>'
         : '<input type="number" min="1" step="1" inputmode="numeric" placeholder="Cantidad" data-i="' + i + '" data-k="unidades" value="' + esc(l.unidades) + '">';
-      return '<div class="vrow"><span class="t"><select data-i="' + i + '" data-k="modo"><option value="pallet"' + (l.modo === 'pallet' ? ' selected' : '') + '>Por pallet</option><option value="cantidad"' + (l.modo === 'cantidad' ? ' selected' : '') + '>Por cantidad</option></select></span>' + cuerpo + '</div>';
+      return '<div class="dlinea"><select data-i="' + i + '" data-k="modo"><option value="pallet"' + (l.modo === 'pallet' ? ' selected' : '') + '>Por pallet</option><option value="cantidad"' + (l.modo === 'cantidad' ? ' selected' : '') + '>Por cantidad</option></select>' + cuerpo + '</div>';
     }).join('');
   }
   $('m-box').onchange = ev => {
@@ -1043,7 +1035,7 @@ function formDespacho() {
   dibujar();
   $('fdes').onsubmit = async ev => {
     ev.preventDefault();
-    const o = ordSel(), oid = o.id, cam = limpio($('d-cam').value) || null, esM = o.maquina === 'M';
+    const o = ordSel(), oid = o.id, cam = limpio($('d-cam').value) || null, dest = limpio($('d-dest').value) || o.cliente || 'Stock', esM = o.maquina === 'M';
     const filas = [];
     for (const l of lin) {
       if (l.modo === 'pallet') {
@@ -1059,7 +1051,7 @@ function formDespacho() {
     if (!filas.length) { toast('Agrega al menos una línea'); return; }
     filas.forEach(x => { x.m2 = Math.round(x.unidades * (o.m2_unidad || 0) * (esM ? 1 : (o.und_caja || 1)) * 100) / 100; x.orden_id = oid; });
     try {
-      const { data, error } = await sb.from('despachos').insert({ orden_id: oid, cliente: o.cliente || 'Stock', camion: cam }).select('id').single();
+      const { data, error } = await sb.from('despachos').insert({ orden_id: oid, cliente: dest, camion: cam }).select('id').single();
       if (error) throw error;
       const { error: e2 } = await sb.from('despacho_lineas').insert(filas.map(x => ({ ...x, despacho_id: data.id })));
       if (e2) throw e2;
@@ -1178,6 +1170,20 @@ function linea(serie, pers, sumas, alto, W) {
   const idx = gData.length; gData.push({ serie, pers, vals, X, L, R, w });
   s += '<rect x="' + L + '" y="0" width="' + iw + '" height="' + h + '" fill="transparent" data-g="' + idx + '" class="hit"/></svg>';
   return s + '<p class="gt">Total: <b class="num">' + f(vals.reduce((a, b) => a + b, 0)) + '</b> ' + esc(serie.uni) + (gPer === 'dia' && pers.some(p => p.fer) ? ' · <span class="fer-k"></span> feriado' : '') + '</p>';
+}
+function renderStock() {
+  if (!canItin) return;
+  const filas = ordenes.map(o => ({ o, st: stockOrden(o.id) }));
+  const stockTab = '<table class="stack"><thead><tr><th>Pedido</th><th>Máquina</th><th>Código</th><th>Entró</th><th>Salió</th><th>En bodega</th></tr></thead><tbody>' +
+    filas.map(x => '<tr><td data-l="Pedido"><b>' + esc(x.o.pedido) + '</b></td><td data-l="Máquina">' + esc(maq(x.o.maquina).nombre) + '</td><td data-l="Código">' + esc(x.o.codigo_producto || '—') + '</td><td data-l="Entró" class="num">' + f(x.st.ent) + '</td><td data-l="Salió" class="num">' + f(x.st.sal) + '</td><td data-l="En bodega" class="num"><b>' + f(x.st.queda) + '</b></td></tr>').join('') + '</tbody></table>';
+  $('stock-box').innerHTML = cierreHoy() + alertasPedidos() +
+    '<div class="acc"><button class="btn" type="button" id="btn-desp">Registrar despacho</button>' + (isDir ? '<button class="btn s" type="button" id="btn-exp-p">Exportar pedidos</button><button class="btn s" type="button" id="btn-exp-pa">Exportar pallets</button>' : '') + '</div>' +
+    '<h3 class="mut">Stock por pedido</h3>' + (filas.length ? stockTab : '<p class="vacio">Aún no hay pedidos.</p>') +
+    (despachos.length ? '<h3 class="mut">Despachos recientes</h3><table class="stack"><thead><tr><th>Fecha</th><th>Pedido</th><th>Destino</th><th>Camión o guía</th><th>Líneas</th><th></th></tr></thead><tbody>' +
+      [...despachos].sort((a, b) => String(b.creado).localeCompare(String(a.creado))).slice(0, 30).map(d => { const o = ordenes.find(z => z.id === d.orden_id), ls = lineas.filter(l => l.despacho_id === d.id), uni = ls.reduce((t, l) => t + l.unidades, 0);
+        return '<tr><td data-l="Fecha">' + esc(fecha(d.fecha)) + '</td><td data-l="Pedido">' + esc(o ? o.pedido : '—') + '</td><td data-l="Destino">' + esc(d.cliente || '—') + '</td><td data-l="Camión o guía">' + esc(d.camion || '—') + '</td><td data-l="Líneas" class="num">' + ls.length + ' · ' + f(uni) + '</td><td><button class="btn s" type="button" data-borrar-desp="' + d.id + '">Borrar</button></td></tr>'; }).join('') + '</tbody></table>' : '') +
+    (isDir && auditoriaRows.length ? '<h3 class="mut">Registro de cambios</h3><table class="stack"><thead><tr><th>Cuándo</th><th>Quién</th><th>Qué</th><th>Acción</th></tr></thead><tbody>' +
+      auditoriaRows.slice(0, 60).map(a => '<tr><td data-l="Cuándo">' + esc(new Date(a.creado).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })) + '</td><td data-l="Quién">' + esc(a.email || '—') + '</td><td data-l="Qué">' + esc(a.tabla + (a.registro ? ' #' + a.registro : '')) + '</td><td data-l="Acción">' + esc(a.accion) + '</td></tr>').join('') + '</tbody></table>' : '');
 }
 function renderGraf() {
   if (!me || !rol) return;

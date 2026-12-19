@@ -13,7 +13,7 @@
 <link rel="icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=24">
+<link rel="stylesheet" href="styles.css?v=26">
 </head>
 <body class="out">
 
@@ -24,6 +24,7 @@
   <a href="#registrar" data-v="registrar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>Registrar</a>
   <a href="#asignaciones" data-v="asignaciones"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M3 9h18M8 2v4M16 2v4M7 13h4M7 17h7"/></svg>Asignaciones</a>
   <a href="#historial" data-v="historial"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Historial</a>
+  <a href="#stock" data-v="stock"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 7l9-4 9 4-9 4-9-4zM3 7v10l9 4 9-4V7M12 11v10"/></svg>Stock</a>
   <a href="#estadisticas" data-v="estadisticas"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M5 20V10M12 20V4M19 20v-7"/></svg>Estadísticas</a>
  </nav>
  <div class="who"><a href="#cuenta" id="yo"></a></div>
@@ -141,6 +142,10 @@
 </section>
 
 <!-- Historial -->
+<section class="v" id="v-stock">
+ <h2>Stock</h2>
+ <div id="stock-box"></div>
+</section>
 <section class="v" id="v-historial">
  <h2>Historial</h2>
  <div class="gbox">
@@ -215,8 +220,8 @@
 <div id="modal" role="dialog" aria-modal="true"><div id="m-box"></div></div>
 <div id="toast" role="status"></div>
 
-<script src="config.js?v=24"></script>
+<script src="config.js?v=26"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
-<script src="app.js?v=24"></script>
+<script src="app.js?v=26"></script>
 </body>
 </html>

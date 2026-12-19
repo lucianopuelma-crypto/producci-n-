@@ -452,10 +452,24 @@ body.trab nav a{flex:0 1 150px}
 .seguir-b .btn{flex:1 1 140px}
 
 /* v23: fila de totales legible en el vale */
-#vale-view .vale-doc tr.tot td{height:30px;white-space:nowrap;font-weight:bold;font-size:12px;overflow:visible;padding:3px 2px}
+#vale-view .vale-doc tr.vtot td{height:30px;white-space:nowrap;font-weight:bold;font-size:12px;overflow:visible;padding:3px 2px}
 #vale-view .vale-doc td.tt{font-size:11px}
 #vale-view .vale-doc table.vt3{margin-top:8px}
 
 /* v24: título del login con aire; barra del vale que se oculta al bajar */
 @media (min-width:700px){ #v-login h2,#v-sinacceso h2{margin:0 0 30px} }
-.vale-bar.oculta{display:none}
+.vale-bar{position:sticky;top:0;z-index:2;transition:transform .2s}
+.vale-bar.oculta{transform:translateY(-130%)}
+
+/* v25: la pestaña Stock solo para director y supervisor */
+body.trab nav a[data-v="stock"]{display:none}
+
+/* v26: el total del vale no usa la clase general .tot (que la vuelve flex) */
+#vale-view .vale-doc tr.vtot{display:table-row}
+
+/* v26: totales del vale como línea aparte, sin celdas vacías */
+#vale-view .vtot-d{border:2px solid #000;border-top:0;padding:6px 8px;font-size:15px;color:#000;background:#fff}
+
+/* v26: líneas del despacho en filas claras */
+.dlinea{display:grid;gap:8px;padding:10px;border-radius:var(--r);background:var(--sf);box-shadow:var(--raise);margin-bottom:10px}
+.dlinea select,.dlinea input{width:100%}
