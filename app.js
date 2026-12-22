@@ -126,7 +126,8 @@ const feriadoDe = fe => feriadosCL(+fe.slice(0, 4)).find(x => x.fecha === fe);
 /* ---------- Estado ---------- */
 const CFG = window.APP_CONFIG || {};
 let sb = null, me = null, rol = null, isDir = false, canItin = false;
-let vales = [];
+let vales = [], cierres = [];
+const cierreDelDia = fe => cierres.find(c => c.fecha === fe && c.maquina === 'C2') || null;
 const perfAv = new Map();
 let avVer = Date.now();
 let registros = [], pallets = [], ordenes = [], fechas = [], accesos = [];
@@ -224,7 +225,7 @@ async function cargar(silencioso) {
   if (!me || !rol) return;
   if (!silencioso) estado('Cargando…');
   try {
-    const [r, p, o, fe, pe, ta, pf, vt, dsp, dl] = await Promise.all([
+    const [r, p, o, fe, pe, ta, pf, vt, dsp, dl, ci] = await Promise.all([
       traer('registros', 'user_id,autor_email,autor_nombre,fecha,b,c,d', 'fecha'),
       traer('pallets', 'id,user_id,autor_email,autor_nombre,maquina,unidades,completo,fecha,creado,orden_id,pedido,tipo_papel,medida', 'creado'),
       traer('ordenes', 'id,maquina,pedido,tipo_papel,medida,codigo_producto,cliente,m2_unidad,und_caja,iniciado,iniciado_por,terminado', 'iniciado'),
@@ -234,8 +235,10 @@ async function cargar(silencioso) {
       traer('perfiles', 'user_id,email,nombre,avatar_path', 'user_id', true),
       traer('vales', 'id,numero,tipo,fecha,maquina,orden_id,pallet_id,cliente,codigo_producto,pedido,tipo_papel,medida,unidades,m2_unidad,und_caja,total_m2,cortador,creado', 'creado').catch(() => []),
       traer('despachos', 'id,fecha,orden_id,cliente,camion,creado,creado_email', 'creado').catch(() => []),
-      traer('despacho_lineas', 'id,despacho_id,orden_id,maquina,modo,pallet_id,unidades,m2', 'id').catch(() => [])
+      traer('despacho_lineas', 'id,despacho_id,orden_id,maquina,modo,pallet_id,unidades,m2', 'id').catch(() => []),
+      traer('cierres_dia', 'id,fecha,maquina,cerrado_email,creado', 'creado').catch(() => [])
     ]);
+    cierres = ci.map(x => ({ ...x, id: +x.id, fecha: String(x.fecha).slice(0, 10) }));
     registros = r.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), b: +x.b || 0, c: +x.c || 0, d: +x.d || 0 }));
     pallets = p.map(x => ({ ...x, fecha: String(x.fecha).slice(0, 10), unidades: +x.unidades || 0 }));
     ordenes = o.map(x => ({ ...x, id: +x.id }));
@@ -344,6 +347,7 @@ $('maqs').addEventListener('click', async e => {
   if (bf) terminarOrden(maq(bf.dataset.fin));
 });
 async function insertarPallet(m, unidades, completo, fechaSel) {
+  if (m.id === 'C2' && cierreDelDia(fechaSel || hoyStr())) throw new Error('El día de la Calandra 2 ya está finalizado. Pide a supervisor o director que lo reanude.');
   const o = ordenActiva(m.id);
   const row = { user_id: me.id, autor_email: me.email, autor_nombre: me.nombre || null, maquina: m.id, unidades, completo, fecha: fechaSel || hoyStr(),
     orden_id: o ? o.id : null, pedido: o ? o.pedido : null, tipo_papel: o ? o.tipo_papel : null, medida: o ? o.medida : null };
@@ -458,27 +462,69 @@ function renderVales() {
     box.innerHTML = hoyV.length ? hoyV.map(v => '<div class="vrow"><span class="t"><b>Vale N° ' + numVale(v) + ' · ' + esc(maq(v.maquina).nombre) + '</b><small>' + esc(v.pedido ? 'Pedido ' + v.pedido : '') + ' · ' + esc(f(v.unidades)) + ' ' + esc(maq(v.maquina).unidad) + '</small></span><button class="btn s" type="button" data-print="' + v.id + '">Imprimir</button></div>').join('') : '<p class="vacio">Aún no hay vales de hoy.</p>';
     return;
   }
-  const filas = [];
-  pallets.filter(p => p.fecha === hoy && p.maquina === 'C2' && p.completo && p.orden_id != null).forEach(p => {
-    const v = valeDePallet(p.id), o = ordenes.find(x => x.id === p.orden_id);
-    filas.push('<div class="vrow"><span class="t"><b>Calandra 2 · pallet de ' + f(p.unidades) + ' cajas</b><small>' + (o ? 'Pedido ' + esc(o.pedido) : 'Sin pedido') + '</small></span>' + (v ? '<button class="btn s" type="button" data-print="' + v.id + '">Imprimir N° ' + numVale(v) + '</button>' : '<button class="btn s" type="button" data-gen-pal="' + p.id + '">Generar vale</button>') + '</div>');
+  const cerrado = cierreDelDia(hoy);
+  const c2 = pallets.filter(p => p.fecha === hoy && p.maquina === 'C2' && p.completo);
+  const grupos = new Map();
+  c2.filter(p => p.orden_id != null).forEach(p => { if (!grupos.has(p.orden_id)) grupos.set(p.orden_id, []); grupos.get(p.orden_id).push(p); });
+  const sinPedido = c2.filter(p => p.orden_id == null).length;
+  let html = '<h4 class="gh">Calandra 2 · un vale por pedido y día</h4>';
+  if (!grupos.size) html += '<p class="vacio">No hay pallets completos de la Calandra 2 hoy.</p>';
+  [...grupos.entries()].forEach(([oid, ps]) => {
+    const o = ordenes.find(x => x.id === oid), v = valeDeOrdenDia(oid, hoy), cajas = ps.reduce((s, p) => s + p.unidades, 0);
+    html += '<div class="vrow"><span class="t"><b>' + (v ? '✓ ' : '○ ') + 'Pedido ' + esc(o ? o.pedido : '—') + ' · ' + ps.length + (ps.length === 1 ? ' pallet' : ' pallets') + ' · ' + f(cajas) + ' cajas</b><small>' + (v ? 'Vale N° ' + numVale(v) + ' generado' : 'Vale pendiente') + '</small></span>' +
+      (v ? '<button class="btn s" type="button" data-print="' + v.id + '">Imprimir N° ' + numVale(v) + '</button>' : (cerrado ? '' : '<button class="btn s" type="button" data-gen-dia="' + oid + '">Generar vale</button>')) + '</div>';
   });
-  pallets.filter(p => p.fecha === hoy && p.maquina === 'M' && p.completo).forEach(p => {
+  if (sinPedido) html += '<p class="mut">' + sinPedido + ' pallet(s) sin pedido: no entran al vale.</p>';
+  const pend = [...grupos.keys()].some(oid => !valeDeOrdenDia(oid, hoy));
+  if (cerrado) html += '<div class="aviso-dia"><b>Día finalizado</b><div>Por ' + esc(cerrado.cerrado_email || '—') + '. No se pueden registrar más pallets de la Calandra 2 hoy.</div><div class="acc"><button class="btn s" type="button" id="btn-reanudar">Reanudar día</button></div></div>';
+  else html += '<div class="acc"><button class="btn" type="button" id="btn-finalizar"' + (pend ? ' disabled' : '') + '>Finalizar día</button></div>' + (pend ? '<p class="mut">Genera el vale de cada pedido antes de finalizar.</p>' : '');
+  html += '<h4 class="gh">Emerson · un vale por pallet</h4>';
+  const em = pallets.filter(p => p.fecha === hoy && p.maquina === 'M' && p.completo);
+  if (!em.length) html += '<p class="vacio">No hay pallets completos de Emerson hoy.</p>';
+  em.forEach(p => {
     const v = valeDePallet(p.id), o = ordenes.find(x => x.id === p.orden_id);
-    filas.push('<div class="vrow"><span class="t"><b>Emerson · pallet de ' + f(p.unidades) + ' bobinas</b><small>' + (o ? 'Pedido ' + esc(o.pedido) : 'Sin pedido') + '</small></span>' + (v ? '<button class="btn s" type="button" data-print="' + v.id + '">Imprimir N° ' + numVale(v) + '</button>' : '<button class="btn s" type="button" data-gen-pal="' + p.id + '">Generar vale</button>') + '</div>');
+    html += '<div class="vrow"><span class="t"><b>' + (v ? '✓ ' : '○ ') + 'Pallet de ' + f(p.unidades) + ' bobinas</b><small>' + (o ? 'Pedido ' + esc(o.pedido) : 'Sin pedido') + ' · ' + (v ? 'Vale N° ' + numVale(v) : 'Vale pendiente') + '</small></span>' +
+      (v ? '<button class="btn s" type="button" data-print="' + v.id + '">Imprimir N° ' + numVale(v) + '</button>' : '<button class="btn s" type="button" data-gen-pal="' + p.id + '">Generar vale</button>') + '</div>';
   });
-  box.innerHTML = filas.length ? filas.join('') : '<p class="vacio">No hay pallets completos hoy para generar vales.</p>';
+  box.innerHTML = html;
 }
 $('vales-hoy').addEventListener('click', e => {
   const g1 = e.target.closest('[data-gen-dia]'), g2 = e.target.closest('[data-gen-pal]'), pr = e.target.closest('[data-print]');
   if (g1) pedirCortador('dia', +g1.dataset.genDia);
   if (g2) pedirCortador('pallet', g2.dataset.genPal);
   if (pr) { const v = vales.find(x => x.id === +pr.dataset.print); if (v) imprimirVale(v); }
+  if (e.target.closest('#btn-finalizar')) finalizarDia();
+  if (e.target.closest('#btn-reanudar')) reanudarDia();
 });
+async function finalizarDia() {
+  const hoy = hoyStr();
+  const ps = pallets.filter(p => p.fecha === hoy && p.maquina === 'C2' && p.completo && p.orden_id != null);
+  const pend = [...new Set(ps.map(p => p.orden_id))].filter(oid => !valeDeOrdenDia(oid, hoy));
+  if (pend.length) { toast('Faltan vales de ' + pend.length + (pend.length === 1 ? ' pedido' : ' pedidos')); return; }
+  if (!(await confirmar('¿Finalizar el día de la Calandra 2? Después no se podrán registrar más pallets de hoy.', 'Finalizar día'))) return;
+  try {
+    const { data, error } = await sb.from('cierres_dia').insert({ fecha: hoy, maquina: 'C2' }).select('id,fecha,maquina,cerrado_email,creado').single();
+    if (error) throw error;
+    cierres.push({ ...data, id: +data.id, fecha: String(data.fecha).slice(0, 10) });
+    auditar('cierres_dia', hoy, 'finalizar', { maquina: 'C2' });
+    render(); toast('✓ Día finalizado');
+  } catch (err) { console.error(err); toast('No se pudo finalizar: ' + errTxt(err), 8000); cargar(true); }
+}
+async function reanudarDia() {
+  const hoy = hoyStr();
+  if (!(await confirmar('¿Reanudar el día de la Calandra 2? Volverán a poder registrarse pallets de hoy.', 'Reanudar día'))) return;
+  try {
+    const { error } = await sb.from('cierres_dia').delete().eq('fecha', hoy).eq('maquina', 'C2');
+    if (error) throw error;
+    cierres = cierres.filter(c => !(c.fecha === hoy && c.maquina === 'C2'));
+    auditar('cierres_dia', hoy, 'reanudar', { maquina: 'C2' });
+    render(); toast('✓ Día reanudado');
+  } catch (err) { console.error(err); toast('No se pudo reanudar: ' + errTxt(err), 8000); cargar(true); }
+}
 function pedirCortador(tipo, ref) {
   const hoy = hoyStr();
   let o, pal = null, unidades;
-  if (tipo === 'dia') { o = ordenes.find(x => x.id === ref); unidades = pallets.filter(p => p.orden_id === ref && p.fecha === hoy).reduce((s, p) => s + p.unidades, 0); }
+  if (tipo === 'dia') { o = ordenes.find(x => x.id === ref); unidades = pallets.filter(p => p.orden_id === ref && p.fecha === hoy && p.maquina === 'C2' && p.completo).reduce((s, p) => s + p.unidades, 0); }
   else { pal = pallets.find(p => String(p.id) === String(ref)); o = pal && ordenes.find(x => x.id === pal.orden_id); unidades = pal ? pal.unidades : 0; }
   if (!o) { toast('Este pallet no está ligado a un pedido'); return; }
   if (!o.m2_unidad || (o.maquina !== 'M' && !o.und_caja)) { toast('Al pedido le faltan los m² por rollo y los rollos por caja. Corrígelo en Historial > Pedidos.', 8000); return; }
@@ -1174,11 +1220,21 @@ function linea(serie, pers, sumas, alto, W) {
 function renderStock() {
   if (!canItin) return;
   const filas = ordenes.map(o => ({ o, st: stockOrden(o.id) }));
-  const stockTab = '<table class="stack"><thead><tr><th>Pedido</th><th>Máquina</th><th>Código</th><th>Entró</th><th>Salió</th><th>En bodega</th></tr></thead><tbody>' +
-    filas.map(x => '<tr><td data-l="Pedido"><b>' + esc(x.o.pedido) + '</b></td><td data-l="Máquina">' + esc(maq(x.o.maquina).nombre) + '</td><td data-l="Código">' + esc(x.o.codigo_producto || '—') + '</td><td data-l="Entró" class="num">' + f(x.st.ent) + '</td><td data-l="Salió" class="num">' + f(x.st.sal) + '</td><td data-l="En bodega" class="num"><b>' + f(x.st.queda) + '</b></td></tr>').join('') + '</tbody></table>';
+  const tarjetas = filas.map(x => {
+    const o = x.o, ps = pallets.filter(p => p.orden_id === o.id);
+    const palDesp = new Set(lineas.filter(l => l.orden_id === o.id && l.modo === 'pallet' && l.pallet_id != null).map(l => l.pallet_id));
+    const despPal = ps.filter(p => palDesp.has(p.id)).length, actuales = ps.length - despPal;
+    const detPal = ps.map(p => {
+      const v = o.maquina === 'C2' ? valeDeOrdenDia(o.id, p.fecha) : valeDePallet(p.id);
+      return '<div>' + esc(fecha(p.fecha)) + ' · ' + f(p.unidades) + ' ' + esc(maq(p.maquina).unidad) + ' · ' + (palDesp.has(p.id) ? 'Despachado' : 'En bodega') + ' · ' + (v ? 'Vale N° ' + numVale(v) : 'Vale pendiente') + '</div>';
+    }).join('') || '<div>Sin pallets registrados.</div>';
+    const detDesp = lineas.filter(l => l.orden_id === o.id).map(l => { const d = despachos.find(z => z.id === l.despacho_id); return '<div>Despacho ' + esc(d ? fecha(d.fecha) : '') + ' · ' + esc(d && d.cliente ? d.cliente : '—') + ' · ' + f(l.unidades) + ' ' + esc(maq(l.maquina).unidad) + ' · ' + f(Math.round(l.m2 * 100) / 100) + ' m²</div>'; }).join('');
+    return '<details class="pcard"><summary><span class="pt"><b>Pedido ' + esc(o.pedido) + '</b><small>' + esc(maq(o.maquina).nombre) + (o.codigo_producto ? ' · ' + esc(o.codigo_producto) : '') + '</small></span><span class="pc">Pallets actuales: <b>' + actuales + '</b><br>Despachados: <b>' + despPal + '</b></span></summary>' +
+      '<div class="pd"><b>Pallets</b>' + detPal + '<b>Despachos</b>' + (detDesp || '<div>Sin despachos.</div>') + '<div class="mut">En bodega: ' + f(x.st.queda) + ' ' + esc(maq(o.maquina).unidad) + ' · Despachado: ' + f(x.st.sal) + '</div></div></details>';
+  }).join('');
   $('stock-box').innerHTML = cierreHoy() + alertasPedidos() +
     '<div class="acc"><button class="btn" type="button" id="btn-desp">Registrar despacho</button>' + (isDir ? '<button class="btn s" type="button" id="btn-exp-p">Exportar pedidos</button><button class="btn s" type="button" id="btn-exp-pa">Exportar pallets</button>' : '') + '</div>' +
-    '<h3 class="mut">Stock por pedido</h3>' + (filas.length ? stockTab : '<p class="vacio">Aún no hay pedidos.</p>') +
+    '<h3 class="mut">Stock por pedido</h3>' + (filas.length ? tarjetas : '<p class="vacio">Aún no hay pedidos.</p>') +
     (despachos.length ? '<h3 class="mut">Despachos recientes</h3><table class="stack"><thead><tr><th>Fecha</th><th>Pedido</th><th>Destino</th><th>Camión o guía</th><th>Líneas</th><th></th></tr></thead><tbody>' +
       [...despachos].sort((a, b) => String(b.creado).localeCompare(String(a.creado))).slice(0, 30).map(d => { const o = ordenes.find(z => z.id === d.orden_id), ls = lineas.filter(l => l.despacho_id === d.id), uni = ls.reduce((t, l) => t + l.unidades, 0);
         return '<tr><td data-l="Fecha">' + esc(fecha(d.fecha)) + '</td><td data-l="Pedido">' + esc(o ? o.pedido : '—') + '</td><td data-l="Destino">' + esc(d.cliente || '—') + '</td><td data-l="Camión o guía">' + esc(d.camion || '—') + '</td><td data-l="Líneas" class="num">' + ls.length + ' · ' + f(uni) + '</td><td><button class="btn s" type="button" data-borrar-desp="' + d.id + '">Borrar</button></td></tr>'; }).join('') + '</tbody></table>' : '') +

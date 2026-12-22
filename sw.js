@@ -1,6 +1,6 @@
 // Service worker: guarda la "cáscara" de la app para que abra rápido
 // y se pueda instalar en la pantalla de inicio.
-const CACHE = 'produccion-v26';
+const CACHE = 'produccion-v27';
 const FILES = ['./', 'index.html', 'styles.css', 'app.js', 'config.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
